@@ -1,0 +1,14 @@
+<resources>
+    <style name="PrologueWindow" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <style name="PrologueDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#F3F3F1</item>
+        <item name="android:colorControlActivated">#F3F3F1</item>
+        <item name="android:colorControlNormal">#B9BCC6</item>
+        <item name="android:textColorPrimary">#F1F0EC</item>
+        <item name="android:textColorSecondary">#B9BCC6</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:windowBackground">@drawable/prologue_dialog_surface</item>
+    </style>
+</resources>
