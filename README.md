@@ -126,7 +126,7 @@ Debug APK 输出至 `app/build/outputs/apk/debug/`。
 
 官方 APK 使用独立签名证书，签名私钥不包含在公开仓库中。
 
-详细发布流程参阅 `docs/releasing.md`。
+详细发布流程参阅 [`docs/releasing.md`](docs/releasing.md)。
 
 ### TMDB 配置
 
@@ -152,7 +152,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 项目使用 AndroidX、Media3、OkHttp 等开源组件，并包含兼容 TVBox 生态的相关代码。
 
-第三方组件的版权、许可证和修改声明详见 `NOTICE.md` 及 `docs/third-party.md`。
+第三方组件的版权、许可证和修改声明详见 [`NOTICE.md`](NOTICE.md) 及 [`docs/third-party.md`](docs/third-party.md)。
 
 ## 开源许可
 
@@ -160,4 +160,4 @@ PROLOGUE 基于 GNU Affero General Public License v3.0（AGPL-3.0）开源。
 
 使用、修改及再分发项目代码时，请遵守相应许可证条款。
 
-完整许可内容参阅 `LICENSE`。
+完整许可内容参阅 [`LICENSE`](LICENSE)。

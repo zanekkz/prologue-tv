@@ -1,0 +1,39 @@
+# Android, Gradle and IDE
+.gradle/
+.kotlin/
+**/build/
+.cxx/
+.externalNativeBuild/
+.idea/
+*.iml
+.DS_Store
+*.apk
+*.aab
+
+# Local credentials and machine configuration
+local.properties
+secrets.properties
+local/
+private/
+.env
+.env.*
+*.token
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# Local source configurations and evidence
+*.json
+!app/src/main/assets/public-test.json
+!app/src/main/assets/test-api.json
+!app/src/main/assets/tmdb-hero-overrides.json
+!app/src/main/assets/blender-open-movies.json
+!/updates.json
+cache/
+evidence/
+artifacts/
+*.log
+*.log.*
+__pycache__/

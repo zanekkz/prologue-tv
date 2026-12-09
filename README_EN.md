@@ -126,7 +126,7 @@ The first build needs an internet connection to download Gradle and its dependen
 
 Official APKs use a dedicated signing certificate. The signing private key is kept outside the public repository.
 
-See `docs/releasing.md` for the release process.
+See [`docs/releasing.md`](docs/releasing.md) for the release process.
 
 ### TMDB setup
 
@@ -152,7 +152,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 The project uses open-source components such as AndroidX, Media3, and OkHttp, and includes compatibility code for the TVBox ecosystem.
 
-See `NOTICE.md` and `docs/third-party.md` for third-party copyrights, licenses, and modification notices.
+See [`NOTICE.md`](NOTICE.md) and [`docs/third-party.md`](docs/third-party.md) for third-party copyrights, licenses, and modification notices.
 
 ## License
 
@@ -160,4 +160,4 @@ PROLOGUE is open source under the GNU Affero General Public License v3.0 (AGPL-3
 
 Follow the applicable license terms when using, modifying, or redistributing the project code.
 
-See `LICENSE` for the full text.
+See [`LICENSE`](LICENSE) for the full text.

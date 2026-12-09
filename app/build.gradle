@@ -1,0 +1,82 @@
+apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
+
+def directoryUrl = providers.gradleProperty('prologueSourceDirectory').getOrElse('')
+if (directoryUrl && !(directoryUrl ==~ /(?:https:\/\/|http:\/\/127\.0\.0\.1:)\S+/) ||
+    directoryUrl.contains('"') || directoryUrl.contains('\\')) {
+ throw new GradleException('Invalid PROLOGUE source directory URL')
+}
+
+def releaseStore = providers.environmentVariable('PROLOGUE_RELEASE_KEYSTORE').orNull
+
+android {
+ if (releaseStore) {
+  signingConfigs {
+   distribution {
+    storeFile file(releaseStore)
+    storePassword System.getenv('PROLOGUE_RELEASE_STORE_PASSWORD')
+    keyAlias System.getenv('PROLOGUE_RELEASE_KEY_ALIAS')
+    keyPassword System.getenv('PROLOGUE_RELEASE_KEY_PASSWORD')
+   }
+  }
+ }
+ namespace 'dev.prologue.v2'
+ compileSdk 34
+ defaultConfig { applicationId 'dev.prologue.v2'; minSdk 21; targetSdk 34; versionCode 15; versionName '1.0.0'
+  resValue 'string', 'managed_source_directory', directoryUrl
+  ['primary', 'mirror'].each { source ->
+   def url = providers.gradleProperty("prologueUpdate" + source.capitalize()).getOrElse('')
+   if (url && !(url ==~ /https:\/\/[A-Za-z0-9._\/~%+-]+/)) {
+    throw new GradleException("Invalid update manifest URL: " + source)
+   }
+   resValue 'string', "update_$source", url
+  }
+ }
+ splits {
+  abi {
+   enable true
+   reset()
+   include 'armeabi-v7a', 'arm64-v8a'
+   universalApk false
+  }
+ }
+ buildTypes {
+  release {
+   minifyEnabled true
+   if (providers.gradleProperty('localSignedTest').isPresent()) signingConfig signingConfigs.debug
+   else if (releaseStore) signingConfig signingConfigs.distribution
+   proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+  }
+  performance {
+   initWith release
+   matchingFallbacks = ['release']
+   signingConfig signingConfigs.debug
+  }
+ }
+ buildFeatures { compose true }
+ composeOptions { kotlinCompilerExtensionVersion '1.5.15' }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+ kotlinOptions { jvmTarget = '1.8' }
+}
+android.applicationVariants.all { variant ->
+ variant.outputs.each { output ->
+  def abi = output.getFilter(com.android.build.OutputFile.ABI)
+  if (abi != null) {
+   output.versionNameOverride = "${variant.versionName}-${abi}"
+   output.outputFileName = "prologue-v2-${variant.versionName}-${abi}.apk"
+  }
+ }
+}
+dependencies {
+ implementation "com.github.NanoHttpd.nanohttpd:nanohttpd:nanohttpd-project-2.3.1"
+ implementation 'com.google.code.gson:gson:2.10.1'
+ implementation 'androidx.activity:activity-compose:1.9.0'
+ implementation 'androidx.compose.foundation:foundation:1.6.8'
+ implementation 'androidx.tv:tv-material:1.0.0'
+ implementation 'androidx.media3:media3-exoplayer:1.3.1'
+ implementation 'androidx.media3:media3-exoplayer-hls:1.3.1'
+ implementation 'androidx.media3:media3-exoplayer-dash:1.3.1'
+ implementation 'androidx.media3:media3-ui:1.3.1'
+ implementation 'com.squareup.okhttp3:okhttp:3.12.11'
+ implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+}

@@ -1,0 +1,2 @@
+# Optional if ANDROID_HOME is configured.
+sdk.dir=/path/to/android-sdk

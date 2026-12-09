@@ -1,0 +1,81 @@
+{
+  "class": [
+    {
+      "type_id": "animation",
+      "type_name": "动画短片"
+    }
+  ],
+  "pagecount": 1,
+  "list": [
+    {
+      "vod_id": "bbb",
+      "vod_name": "Big Buck Bunny",
+      "vod_aliases": [
+        "大雄兔"
+      ],
+      "vod_year": "2008",
+      "type_id": "animation",
+      "type_name": "电影",
+      "vod_class": "动画",
+      "vod_content": "一只大兔子和三只捣蛋动物的故事。© Blender Foundation，CC BY 3.0。",
+      "vod_play_from": "Wikimedia Commons",
+      "vod_play_url": "正片$https://upload.wikimedia.org/wikipedia/commons/8/88/Big_Buck_Bunny_alt.webm"
+    },
+    {
+      "vod_id": "elephants-dream",
+      "vod_name": "Elephants Dream",
+      "vod_aliases": [
+        "大象之梦"
+      ],
+      "vod_year": "2006",
+      "type_id": "animation",
+      "type_name": "电影",
+      "vod_class": "动画",
+      "vod_content": "两个角色探索超现实的机械世界。© Blender Foundation / Netherlands Media Art Institute，CC BY 2.5。",
+      "vod_play_from": "Wikimedia Commons",
+      "vod_play_url": "正片$https://upload.wikimedia.org/wikipedia/commons/2/28/Elephants_Dream_%282006%29_1080p24.webm"
+    },
+    {
+      "vod_id": "spring",
+      "vod_name": "Spring",
+      "vod_aliases": [
+        "春"
+      ],
+      "vod_year": "2019",
+      "type_id": "animation",
+      "type_name": "电影",
+      "vod_class": "动画",
+      "vod_content": "Spring。© Blender Foundation，CC BY 4.0。",
+      "vod_play_from": "Wikimedia Commons",
+      "vod_play_url": "正片$https://upload.wikimedia.org/wikipedia/commons/a/a5/Spring_-_Blender_Open_Movie.webm"
+    },
+    {
+      "vod_id": "coffee-run",
+      "vod_name": "Coffee Run",
+      "vod_aliases": [
+        "咖啡跑酷"
+      ],
+      "vod_year": "2020",
+      "type_id": "animation",
+      "type_name": "电影",
+      "vod_class": "动画",
+      "vod_content": "Coffee Run。© Blender Foundation，CC BY 4.0。",
+      "vod_play_from": "Wikimedia Commons",
+      "vod_play_url": "正片$https://upload.wikimedia.org/wikipedia/commons/3/3f/Coffee_Run_-_Blender_Open_Movie-full_movie.webm"
+    },
+    {
+      "vod_id": "wing-it",
+      "vod_name": "WING IT!",
+      "vod_aliases": [
+        "Wing It"
+      ],
+      "vod_year": "2023",
+      "type_id": "animation",
+      "type_name": "电影",
+      "vod_class": "动画",
+      "vod_content": "WING IT!。© Blender Studio，CC BY 4.0。",
+      "vod_play_from": "Wikimedia Commons",
+      "vod_play_url": "正片$https://upload.wikimedia.org/wikipedia/commons/3/38/WING_IT%21_-_Blender_Open_Movie-full_movie.webm"
+    }
+  ]
+}
