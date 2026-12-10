@@ -1,0 +1,21 @@
+{
+  "versionCode": 15,
+  "versionName": "1.0.0",
+  "notes": "First public release of PROLOGUE for Android TV.\n",
+  "apks": {
+    "arm64-v8a": {
+      "versionName": "1.0.0-arm64-v8a",
+      "size": 3722753,
+      "sha256": "3e1b412ed300fc148e3bae979ee7eb2d55835e260d76182f0e1de4b701872e3e",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.0/prologue-v2-1.0.0-arm64-v8a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.0/prologue-v2-1.0.0-arm64-v8a.apk"
+    },
+    "armeabi-v7a": {
+      "versionName": "1.0.0-armeabi-v7a",
+      "size": 3722747,
+      "sha256": "09954549ba644139b3bd69fdde9d31c983a1860c03b76f15525edc19c54920a0",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.0/prologue-v2-1.0.0-armeabi-v7a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.0/prologue-v2-1.0.0-armeabi-v7a.apk"
+    }
+  }
+}
