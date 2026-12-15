@@ -1,6 +1,5 @@
+<!-- Remix Icon v4.6.0, icons/Media/pause-fill.svg, Apache-2.0. Converted from upstream SVG; path coordinates unchanged. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.6" android:strokeLineCap="round"
-        android:pathData="M8.7,6.2 V17.8 M15.3,6.2 V17.8" />
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M6 5H8V19H6V5ZM16 5H18V19H16V5Z"/>
 </vector>

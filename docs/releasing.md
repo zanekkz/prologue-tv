@@ -1,10 +1,10 @@
 # Releasing PROLOGUE
 
-GitHub is the canonical source repository and primary update channel. Gitee mirrors the source and hosts the fallback APKs. Both platforms must receive identical APK bytes and the same update manifest.
+Use the latest GitHub Release for in-app updates. Reserve odd patch numbers for urgent fixes and use even patch numbers for regular releases.
 
 ## Prepare the tag
 
-1. For the first public release use `1.0.0` and `versionCode 15`. For later releases, set the release name and a higher `versionCode` in `app/build.gradle`. The application ID stays `dev.prologue.v2`. Review the [third-party inventory](third-party.md) against the exact build and confirm all release blockers are resolved.
+1. For the first public release use `1.0.0` and `versionCode 20`. For later releases, set the release name and a higher `versionCode` in `app/build.gradle`. The application ID stays `dev.prologue`. Review the [third-party inventory](third-party.md) against the exact build and confirm all release blockers are resolved.
 2. Commit the corresponding source, build scripts, notices and licenses. Create a local tag named `v<VERSION>` on that commit. Use a clean checkout with JDK 17, the Android SDK, Python 3.11 or newer, ZIP command-line tools, and an SDK configured through `ANDROID_HOME`. The build uses an extracted copy of the tag.
 3. Load these environment variables from the maintainer's private signing configuration. Pass only the certificate fingerprint to the command. Keep keystore material outside the repository.
 
@@ -35,11 +35,6 @@ GitHub is the canonical source repository and primary update channel. Gitee mirr
 
 ## Publish and verify
 
-1. Publish the same tagged commit to GitHub and its Gitee mirror. Attach the same two APKs, `SHA256SUMS.txt`, `updates.json`, the license ZIP and corresponding-source ZIP to the same versioned Release on both sites. Make the source and build scripts available without additional charge alongside the APKs. Include clear source directions whenever sharing the binary separately. Preserve the upstream notices and modification statements.
-2. Fetch all four APK URLs anonymously. Check HTTP success, length and SHA‑256 against the generated manifest. Check anonymous access to the corresponding-source archive.
-3. Publish the identical `updates.json` to the root of Gitee `main` first, then GitHub `main`. Verify both fixed addresses return the same JSON anonymously.
+Upload both signed APKs, the corresponding source and license archives, SHA256SUMS.txt and updates.json to the matching GitHub Release. Check the package, certificate, version and file digests before making it Latest.
 
-   - Primary: `https://raw.githubusercontent.com/zanekkz/prologue-tv/main/updates.json`
-   - Fallback: `https://gitee.com/zanekkz/prologue-tv/raw/main/updates.json`
-
-4. On a test device with the previous version and the same certificate, check for updates in About PROLOGUE, download, run the system installer and confirm data survives the upgrade. Repeat with the GitHub manifest unavailable and with only the GitHub APK unavailable to test each fallback separately. Cover ARM64 and ARMv7 on compatible devices.
+Verify anonymous access to https://github.com/zanekkz/prologue-tv/releases/latest/download/updates.json and check both downloads against the manifest.

@@ -1,10 +1,33 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+def secrets = providers.fileContents(rootProject.layout.projectDirectory.file('secrets.properties')).asText
+def tokenLine = providers.gradleProperty('shareableDebug').isPresent() ? null :
+ secrets.getOrElse('').readLines().find { it ==~ /\s*TMDB_API_TOKEN\s*=.*/ }
+def tmdbToken = tokenLine ? tokenLine.split('=', 2)[1].trim() : ''
+if (!tmdbToken.isEmpty() && !(tmdbToken ==~ /[A-Za-z0-9._~-]+/)) {
+ throw new GradleException('TMDB_API_TOKEN contains unsupported characters')
+}
+
 def directoryUrl = providers.gradleProperty('prologueSourceDirectory').getOrElse('')
 if (directoryUrl && !(directoryUrl ==~ /(?:https:\/\/|http:\/\/127\.0\.0\.1:)\S+/) ||
     directoryUrl.contains('"') || directoryUrl.contains('\\')) {
  throw new GradleException('Invalid PROLOGUE source directory URL')
+}
+
+def publishedUpdateManifest = 'https://github.com/zanekkz/prologue-tv/releases/latest/download/updates.json'
+
+def analyticsTest = providers.gradleProperty('prologueAnalyticsTestUrl').getOrElse('https://prologue-analytics-test.zanekang798.workers.dev/v1/events')
+def analyticsProduction = providers.gradleProperty('prologueAnalyticsProductionUrl').getOrElse('https://prologue-analytics-production.zanekang798.workers.dev/v1/events')
+def analyticsTestBuild = providers.gradleProperty('prologueAnalyticsTestBuild').isPresent() ||
+ providers.gradleProperty('localSignedTest').isPresent()
+[analyticsTest, analyticsProduction].each { url ->
+ if (url && !(url ==~ /https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?\/v1\/events/)) {
+  throw new GradleException('Analytics endpoint must be an HTTPS /v1/events URL')
+ }
+}
+if (analyticsTest && analyticsTest == analyticsProduction) {
+ throw new GradleException('Analytics test and production endpoints must be distinct')
 }
 
 def releaseStore = providers.environmentVariable('PROLOGUE_RELEASE_KEYSTORE').orNull
@@ -20,12 +43,12 @@ android {
    }
   }
  }
- namespace 'dev.prologue.v2'
+ namespace 'dev.prologue'
  compileSdk 34
- defaultConfig { applicationId 'dev.prologue.v2'; minSdk 21; targetSdk 34; versionCode 15; versionName '1.0.0'
+ defaultConfig { applicationId 'dev.prologue'; minSdk 21; targetSdk 34; versionCode 20; versionName '1.0.0'
   resValue 'string', 'managed_source_directory', directoryUrl
   ['primary', 'mirror'].each { source ->
-   def url = providers.gradleProperty("prologueUpdate" + source.capitalize()).getOrElse('')
+   def url = providers.gradleProperty("prologueUpdate" + source.capitalize()).getOrElse(source == 'primary' ? publishedUpdateManifest : '')
    if (url && !(url ==~ /https:\/\/[A-Za-z0-9._\/~%+-]+/)) {
     throw new GradleException("Invalid update manifest URL: " + source)
    }
@@ -41,7 +64,15 @@ android {
   }
  }
  buildTypes {
+  debug {
+   versionNameSuffix '-test'
+   resValue 'string', 'tmdb_build_token', tmdbToken
+   resValue 'string', 'analytics_endpoint', analyticsTest
+  }
   release {
+   if (analyticsTestBuild) versionNameSuffix '-test'
+   resValue 'string', 'tmdb_build_token', ''
+   resValue 'string', 'analytics_endpoint', analyticsTestBuild ? analyticsTest : analyticsProduction
    minifyEnabled true
    if (providers.gradleProperty('localSignedTest').isPresent()) signingConfig signingConfigs.debug
    else if (releaseStore) signingConfig signingConfigs.distribution
@@ -49,6 +80,7 @@ android {
   }
   performance {
    initWith release
+   resValue 'string', 'analytics_endpoint', ''
    matchingFallbacks = ['release']
    signingConfig signingConfigs.debug
   }
@@ -63,7 +95,7 @@ android.applicationVariants.all { variant ->
   def abi = output.getFilter(com.android.build.OutputFile.ABI)
   if (abi != null) {
    output.versionNameOverride = "${variant.versionName}-${abi}"
-   output.outputFileName = "prologue-v2-${variant.versionName}-${abi}.apk"
+   output.outputFileName = "prologue-${variant.versionName}-${abi}.apk"
   }
  }
 }

@@ -17,9 +17,9 @@ parser.add_argument("--certificate", required=True, help="Expected signer certif
 for arch in ("arm64", "armv7"):
     parser.add_argument("--" + arch, required=True, type=Path)
     for host in ("github", "gitee"):
-        parser.add_argument("--" + arch + "-" + host, required=True)
+        parser.add_argument("--" + arch + "-" + host, required=host == "github")
 args = parser.parse_args()
-manifest = dict(versionCode=args.code, versionName=args.version,
+manifest = dict(applicationId="dev.prologue", versionCode=args.code, versionName=args.version,
                 notes=args.notes.read_text(encoding="utf-8"), apks={})
 for arch, abi in (("arm64", "arm64-v8a"), ("armv7", "armeabi-v7a")):
     apk = getattr(args, arch)
@@ -32,10 +32,13 @@ for arch, abi in (("arm64", "arm64-v8a"), ("armv7", "armeabi-v7a")):
     metadata = sdk("aapt2", "dump", "badging")
     version_name = f"{args.version}-{abi}"
     if not metadata.startswith(
-        f"package: name='dev.prologue.v2' versionCode='{args.code}' versionName='{version_name}'"
+        f"package: name='dev.prologue' versionCode='{args.code}' versionName='{version_name}'"
     ):
         parser.error(f"Unexpected package or version for {abi}")
-    urls = {host: getattr(args, f"{arch}_{host}") for host in ("github", "gitee")}
+    urls = {"github": getattr(args, f"{arch}_github")}
+    mirror = getattr(args, f"{arch}_gitee")
+    if mirror:
+        urls["gitee"] = mirror
     if any(urlsplit(url).scheme != "https" or not urlsplit(url).hostname for url in urls.values()):
         parser.error("Download URLs must use HTTPS")
     with apk.open("rb") as handle:

@@ -1,11 +1,3 @@
-/*
- * Derived from takagen99/Box, commit 258a5fef61578869ae905ca230bdde9e99fc19a8.
- * Licensed under the GNU Affero General Public License, version 3.
- * See the repository LICENSE and NOTICE for upstream provenance.
- *
- * Modified by PROLOGUE on 2026-11-05: removed Box host imports, changed
- * safeDns() to Dns.SYSTEM, and added the siteKey, net and client() host ABI.
- */
 package com.github.catvod.crawler;
 
 import android.content.Context;

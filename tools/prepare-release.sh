@@ -32,10 +32,9 @@ if [[ "$(git rev-parse --verify "$tag^{commit}")" != "$(git rev-parse HEAD)" ||
   exit 1
 fi
 
-primary=https://raw.githubusercontent.com/zanekkz/prologue-tv/main/updates.json
-mirror=https://gitee.com/zanekkz/prologue-tv/raw/main/updates.json
+primary=https://github.com/zanekkz/prologue-tv/releases/latest/download/updates.json
+mirror=""
 github="https://github.com/zanekkz/prologue-tv/releases/download/$tag"
-gitee="https://gitee.com/zanekkz/prologue-tv/releases/download/$tag"
 out="build/distribution/$tag"
 mkdir -p build/distribution
 if [[ -e "$out" ]]; then
@@ -54,8 +53,8 @@ source_dir="$work/PROLOGUE-$version"
   ./gradlew :app:assembleRelease -PprologueSourceDirectory= \
     "-PprologueUpdatePrimary=$primary" "-PprologueUpdateMirror=$mirror"
 )
-arm64="prologue-v2-$version-arm64-v8a.apk"
-armv7="prologue-v2-$version-armeabi-v7a.apk"
+arm64="prologue-$version-arm64-v8a.apk"
+armv7="prologue-$version-armeabi-v7a.apk"
 for apk in "$arm64" "$armv7"; do
   cp "$source_dir/app/build/outputs/apk/release/$apk" "$work/"
   signer=$("$sdk_tools/apksigner" verify --print-certs "$work/$apk")
@@ -68,8 +67,7 @@ cp "$notes" "$work/release-notes.txt"
 python3 tools/update-manifest.py --sdk-tools "$sdk_tools" \
   --version "$version" --code "$code" --notes "$work/release-notes.txt" --certificate "$certificate" \
   --arm64 "$work/$arm64" --armv7 "$work/$armv7" \
-  --arm64-github "$github/$arm64" --armv7-github "$github/$armv7" \
-  --arm64-gitee "$gitee/$arm64" --armv7-gitee "$gitee/$armv7" > "$work/updates.json"
+  --arm64-github "$github/$arm64" --armv7-github "$github/$armv7" > "$work/updates.json"
 
 license_archive="PROLOGUE-$version-licenses.zip"
 (

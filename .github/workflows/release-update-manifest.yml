@@ -1,0 +1,55 @@
+name: PROLOGUE Release Update Manifest
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag with both signed production APKs
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    if: github.repository == 'zanekkz/prologue-tv' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: update-manifest-${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Verify APKs and attach update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_CERTIFICATE: fd40cccf6d8a6f6fea5c292a5c5f796ddbda5e387268ec7d377edb5b54cd7034
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${TAG#v}"
+          arm64="prologue-$version-arm64-v8a.apk"
+          armv7="prologue-$version-armeabi-v7a.apk"
+          work="$(mktemp -d)"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$work" \
+            --pattern "$arm64" --pattern "$armv7"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$work/notes.txt"
+
+          sdkmanager 'build-tools;36.0.0'
+          sdk_tools="$ANDROID_HOME/build-tools/36.0.0"
+          code="$("$sdk_tools/aapt2" dump badging "$work/$arm64" | sed -n "1s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p")"
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          assets="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          python3 tools/update-manifest.py --sdk-tools "$sdk_tools" \
+            --version "$version" --code "$code" --notes "$work/notes.txt" \
+            --certificate "$RELEASE_CERTIFICATE" --arm64 "$work/$arm64" --armv7 "$work/$armv7" \
+            --arm64-github "$assets/$arm64" --armv7-github "$assets/$armv7" > "$work/updates.json"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qxF updates.json; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$work/updates.json"
+          fi
