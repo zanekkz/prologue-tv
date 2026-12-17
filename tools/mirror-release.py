@@ -68,10 +68,10 @@ def verify(url, expected):
 
 release = latest()
 prefix = f"/repos/{repo}"
-gitee("/user")
-if not gitee(prefix)["permissions"]["push"]:
-    raise SystemExit("Missing Gitee write permission")
-print("Authenticated Gitee access verified", flush=True)
+account = gitee("/user")
+if account["id"] != gitee(prefix)["owner"]["id"]:
+    raise SystemExit("Gitee token must belong to the repository owner")
+print("Authenticated Gitee owner verified", flush=True)
 version = tag[1:]
 manifest = json.loads((work / "updates.json").read_bytes())
 names = {a["name"] for a in release["assets"]}
