@@ -107,7 +107,7 @@ internal enum class PlayerSetting(val title: String, val entries: List<String> =
     Size("字幕字号", listOf("小", "标准", "大")),
     Color("字幕颜色", listOf("白", "柔黄", "浅蓝")),
     Background("字幕背景", listOf("关闭", "开启")),
-    Position("字幕位置", listOf("底部", "稍高", "较高")),
+    Position("字幕位置", listOf("底部", "稍高", "较高", "跟随片源")),
     Offset("字幕延迟");
 
     fun index(style: SubtitleStyle): Int = when (this) {
@@ -237,7 +237,7 @@ internal fun PlayerTrackSettings(
                     }
                     if (options.isEmpty()) {
                         item("empty") {
-                            Text(if (subtitles) "此视频暂无字幕轨道" else "此视频暂无可选音轨",
+                            Text(if (subtitles) "未检测到字幕轨道，画面内的硬字幕无法调整" else "此视频暂无可选音轨",
                                 Modifier.padding(horizontal = PrologueTokens.Space12, vertical = PrologueTokens.Space12),
                                 fontSize = PrologueTokens.Body, color = PrologueTokens.TextSecondary)
                         }

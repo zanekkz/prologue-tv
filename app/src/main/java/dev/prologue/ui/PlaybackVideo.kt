@@ -2,6 +2,10 @@ package dev.prologue.ui
 
 import android.view.ViewGroup
 import android.view.View
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
+import androidx.media3.ui.SubtitleView
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,6 +34,7 @@ internal fun PlaybackVideo(
     subtitleInsets: PlayerSubtitleInsets = PlayerSubtitleInsets(),
     onSurface: (android.view.SurfaceView?) -> Unit = {},
 ) {
+    val captions = remember { CaptionOutput() }
     val latestStyle = rememberUpdatedState(subtitleStyle)
     val latestInsets = rememberUpdatedState(subtitleInsets)
     AndroidView(
@@ -39,14 +44,23 @@ internal fun PlaybackVideo(
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 isFocusable = false
                 descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                subtitleView?.addOnLayoutChangeListener { subtitles, _, _, _, _, _, _, _, _ ->
+                // Keep the same video bounds, but let only our cue listener draw subtitles.
+                subtitleView?.let { original ->
+                    original.visibility = View.GONE
+                    val output = SubtitleView(context)
+                    (original.parent as ViewGroup).addView(output, original.layoutParams)
+                    captions.view = output
+                }
+                captions.view?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    val subtitles = captions.view ?: return@addOnLayoutChangeListener
                     subtitles.placeSubtitles(width, latestStyle.value, latestInsets.value)
                 }
             }
         },
         update = { view ->
             if (view.player !== player) view.player = player
-            view.subtitleView?.apply {
+            captions.bind(player, subtitleStyle.position)
+            captions.view?.apply {
                 setApplyEmbeddedStyles(false)
                 setFractionalTextSize(when (subtitleStyle.size) { 0 -> .043f; 2 -> .070f; else -> .055f })
                 placeSubtitles(view.width, subtitleStyle, subtitleInsets)
@@ -62,24 +76,60 @@ internal fun PlaybackVideo(
             }
             onSurface(view.videoSurfaceView as? android.view.SurfaceView)
         },
-        onRelease = { view -> view.player = null; onSurface(null) },
+        onRelease = { view -> captions.bind(null, 0); captions.view = null; view.player = null; onSurface(null) },
         modifier = modifier.background(Color.Black),
     )
 }
 
-/** Keep cues above the HUD and inside the part of the picture left open by a drawer. */
-private fun View.placeSubtitles(hostWidth: Int, style: SubtitleStyle, insets: PlayerSubtitleInsets) {
+@androidx.annotation.OptIn(UnstableApi::class)
+private class CaptionOutput : Player.Listener {
+    var view: SubtitleView? = null
+    private var bound: Player? = null
+    private var position = -1
+
+    fun bind(player: Player?, mode: Int) {
+        if (player === bound && position == mode) return
+        if (player !== bound) {
+            bound?.removeListener(this)
+            bound = player
+            player?.addListener(this)
+        }
+        position = mode
+        render(player?.currentCues?.cues.orEmpty())
+    }
+
+    override fun onCues(cueGroup: CueGroup) = render(cueGroup.cues)
+
+    private fun render(cues: List<Cue>) {
+        // Preserve authored layouts for simultaneous lines, signs, vertical text
+        // and bitmap tracks. Only normalize a single horizontal dialogue cue.
+        val cue = cues.singleOrNull()
+        val text = cue?.text
+        if (position == 3 || cue == null || text == null || cue.verticalType != Cue.TYPE_UNSET ||
+            text.any { it in "♪♫♬♩" }) {
+            view?.setCues(cues)
+            return
+        }
+        view?.setCues(listOf(cue.buildUpon()
+            .setLine(Cue.DIMEN_UNSET, Cue.LINE_TYPE_FRACTION)
+            .setLineAnchor(Cue.TYPE_UNSET)
+            .setPosition(.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+            .setTextAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
+            .setSize(Cue.DIMEN_UNSET).build()))
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun SubtitleView.placeSubtitles(hostWidth: Int, style: SubtitleStyle, insets: PlayerSubtitleInsets) {
     val density = resources.displayMetrics.density
     val sideLetterbox = ((hostWidth - width) / 2).coerceAtLeast(0)
     val end = ((insets.end.value * density).roundToInt() - sideLetterbox)
         .coerceIn(0, (width * .45f).roundToInt())
     if (paddingEnd != end) setPaddingRelative(paddingStart, paddingTop, end, paddingBottom)
-    val bottom = (insets.bottom.value * density).coerceAtMost(height * .24f)
-    translationY = -maxOf(height * subtitleLift(style), bottom)
+    val controls = (insets.bottom.value * density / height.coerceAtLeast(1)).coerceAtMost(.24f)
+    val bottom = when (style.position) { 1 -> .15f; 2 -> .23f; else -> .08f }
+    setBottomPaddingFraction(maxOf(bottom, .08f + controls))
 }
-
-private fun subtitleLift(style: SubtitleStyle) =
-    when (style.position) { 1 -> .07f; 2 -> .15f; else -> 0f }
 
 /** Capture only the decoded video surface, with no controls or application UI. */
 internal fun capturePlaybackFrame(surface: android.view.SurfaceView?, done: (android.graphics.Bitmap?) -> Unit) {

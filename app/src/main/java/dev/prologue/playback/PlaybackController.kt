@@ -54,11 +54,18 @@ class PlaybackController(private val context: Context) {
             val headers = subtitleRequests[request.uri.toString()] ?: address.headers
             request.withRequestHeaders(headers + request.httpRequestHeaders)
         }
+        val memory = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val constrained = memory.isLowRamDevice || android.os.Build.VERSION.SDK_INT < 23 ||
+            !android.os.Process.is64Bit()
+        val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(
+            if (constrained) 20_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+            if (constrained) 35_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+            1_200, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+        )
+        // Bound compressed samples on 32-bit TVs without changing decoder or stream quality.
+        if (constrained) buffers.setTargetBufferBytes((memory.memoryClass / 4).coerceIn(24, 64) * 1024 * 1024)
         val next = ExoPlayer.Builder(context, SubtitleRenderers(context, preferences))
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(
-                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                1_500, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-            ).build())
+            .setLoadControl(buffers.build())
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource)).build()
         player = next

@@ -64,6 +64,7 @@ import androidx.tv.material3.*
 import androidx.media3.exoplayer.ExoPlayer
 import org.json.JSONObject
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -99,6 +100,7 @@ import dev.prologue.ui.HomeBackdropHeightFraction
 import dev.prologue.ui.HOME_HISTORY_FOCUS
 import dev.prologue.ui.capturePlaybackFrame
 import dev.prologue.ui.HomeSlide
+import dev.prologue.ui.rememberSourceStack
 import dev.prologue.ui.rememberHomeSlide
 import dev.prologue.ui.prepareHeroFirst
 import dev.prologue.ui.showSourceConfiguration
@@ -353,16 +355,33 @@ class MainActivity : ComponentActivity() {
     private val importer = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri != null) lifecycleImport(uri)
     }
+    private var sourceDialog: android.app.AlertDialog? = null
+
     private fun showImportDialog(onClosed: () -> Unit) {
         val input = android.widget.EditText(android.view.ContextThemeWrapper(this, R.style.PrologueDialog)).apply {
             hint = "https://…"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine(true)
         }
+        val phone = PhoneSource(applicationContext)
+        val qr = android.widget.ImageView(this).apply { contentDescription = "手机扫码添加影视源" }
+        val hint = android.widget.TextView(this).apply {
+            text = "正在生成二维码…"
+            setTextColor(android.graphics.Color.LTGRAY)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14f)
+            gravity = android.view.Gravity.CENTER
+        }
+        val edge = (152 * resources.displayMetrics.density).toInt()
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            addView(qr, edge, edge)
+            addView(hint)
+            addView(input, -1, -2)
+        }
         val dialog = android.app.AlertDialog.Builder(this, R.style.PrologueDialog)
             .setTitle("添加影视源")
-            .setMessage("输入或粘贴影视源链接")
-            .setView(input)
+            .setView(panel)
             .setPositiveButton("添加", null)
             .setNeutralButton("选择文件") { _, _ ->
                 usageAnalytics.action(UsageAction.SourceFile)
@@ -371,7 +390,16 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("取消", null)
             .create()
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        dialog.setOnDismissListener { onClosed() }
+        sourceDialog = dialog
+        dialog.setOnDismissListener { phone.close(); sourceDialog = null; onClosed() }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        phone.open(qr, hint) { link ->
+            if (dialog.isShowing) {
+                usageAnalytics.action(UsageAction.SourceQr)
+                importResult = link
+                dialog.dismiss()
+            }
+        }
         dialog.show()
         dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val link = input.text.toString().trim()
@@ -407,6 +435,7 @@ class MainActivity : ComponentActivity() {
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
             text = "图片代理 · $tmdbProxyStatus"
         }
+        val scan = NativeButton(this).apply { text = "手机扫码添加 TMDB Key" }
         val testApi = NativeButton(this).apply { text = "检测 TMDB API" }
         val testProxy = NativeButton(this).apply { text = "检测图片代理" }
         val density = resources.displayMetrics.density
@@ -420,6 +449,7 @@ class MainActivity : ComponentActivity() {
             }, (112 * density).toInt(), (24 * density).toInt())
             addView(source)
             addView(input)
+            addView(scan)
             addView(testApi)
             addView(apiFeedback)
             addView(testProxy)
@@ -503,6 +533,38 @@ class MainActivity : ComponentActivity() {
                 apiFeedback.text = "当前没有自定义凭据"
             } else {
                 persist(null)
+            }
+        }
+        scan.setOnClickListener {
+            if (saving || sourceDialog != null) return@setOnClickListener
+            val phone = PhoneSource(applicationContext)
+            val qr = android.widget.ImageView(this).apply { contentDescription = "手机扫码配置 TMDB" }
+            val hint = TextView(this).apply {
+                gravity = android.view.Gravity.CENTER
+                text = "正在生成二维码…"
+            }
+            val edge = (180 * density).toInt()
+            val panel = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                addView(qr, edge, edge)
+                addView(hint)
+            }
+            val pairing = android.app.AlertDialog.Builder(this, R.style.PrologueDialog)
+                .setTitle("扫码添加 TMDB Key")
+                .setView(panel)
+                .setNegativeButton("取消", null)
+                .create()
+            pairing.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            sourceDialog = pairing
+            pairing.setOnDismissListener { phone.close(); sourceDialog = null }
+            pairing.show()
+            phone.open(qr, hint, tmdb = true) { credential ->
+                if (pairing.isShowing && dialog.isShowing) {
+                    pairing.dismiss()
+                    input.setText(credential)
+                    persist(credential)
+                }
             }
         }
         testApi.setOnClickListener {
@@ -589,7 +651,10 @@ class MainActivity : ComponentActivity() {
                 mutableIntStateOf(homePreferences.getInt("hero_count", DefaultHeroCount)
                     .takeIf { it in HeroCounts } ?: DefaultHeroCount)
             }
-            var sourceHome by remember { mutableStateOf(homePreferences.getBoolean("source_home", homePreferences.getBoolean("source_hero", false))) }
+            var sourceHome by remember(tmdb.credentialRevision) {
+                val defaultSource = tmdb.customCredential.isNullOrBlank() && !tmdb.hasBuiltInCredential
+                mutableStateOf(homePreferences.getBoolean("source_home", homePreferences.getBoolean("source_hero", defaultSource)))
+            }
             val scope=rememberCoroutineScope()
             var managedState by remember { mutableStateOf(ManagedSources.State()) }
             var autoUpdateSources by remember { mutableStateOf(managedSources.enabled) }
@@ -648,6 +713,7 @@ class MainActivity : ComponentActivity() {
                         UsageAction.TmdbConfigured else UsageAction.TmdbUnconfigured)
                 }
             }
+            val settingsFocus = remember { FocusRequester() }
             val tabFocus = remember { Page.tabs.map { FocusRequester() } }
             val homeTabFocus = tabFocus.first()
             val homeContentFocus = remember { FocusRequester() }
@@ -655,11 +721,15 @@ class MainActivity : ComponentActivity() {
             val homeScrollState = remember(selectedSite, sourceHome) { ScrollState(0) }
             var configurationSite by remember { mutableStateOf(false) }
             var selectedSource by remember { mutableStateOf<String?>(null) }
+            val rowScroll = remember(selectedSite, selectedSource, sourceHome, tmdb.credentialRevision) { mutableMapOf<String, LazyListState>() }
             var sessionFilm by remember { mutableStateOf<Film?>(null) }
             var sessionSource by remember { mutableStateOf<String?>(null) }
             var sessionTmdbKey by remember { mutableStateOf("") }
             var resumeKey by remember { mutableStateOf<String?>(null) }
-            var featured by remember { mutableStateOf<FilmDetail?>(null) }
+            // Only reuse recent carousel details within this source and home load.
+            val recentDetails = remember(selectedSource, selectedSite, videos) {
+                android.util.LruCache<String, Pair<Long, FilmDetail>>(3)
+            }
             var loadError by remember { mutableStateOf(false) }
 
             var lookupJob by remember { mutableStateOf<Job?>(null) }
@@ -681,6 +751,7 @@ class MainActivity : ComponentActivity() {
             var switchingStation by remember { mutableStateOf<String?>(null) }
             var failedStation by remember { mutableStateOf<String?>(null) }
             var detailSession by remember { mutableIntStateOf(0) }
+            var restoreLine by remember(detailSession) { mutableStateOf(false) }
             var detailPresentedAt by remember { mutableLongStateOf(0L) }
             LaunchedEffect(detailSession, navigation.page) {
                 if (detailPresentedAt > 0 && navigation.page == Page.Detail) {
@@ -764,6 +835,14 @@ class MainActivity : ComponentActivity() {
 
             suspend fun <T> sourceIo(block: () -> T): T =
                 sourceLock.withLock { runSourceRequest(block) }
+            suspend fun homeDetail(id: String): FilmDetail = sourceIo {
+                val cached = recentDetails.get(id)
+                if (cached != null && android.os.SystemClock.elapsedRealtime() - cached.first < 30_000L) {
+                    cached.second
+                } else adapter.filmDetail(id).also {
+                    recentDetails.put(id, android.os.SystemClock.elapsedRealtime() to it)
+                }
+            }
             var sourceTask by remember { mutableStateOf<Job?>(null) }
             fun runTask(task: suspend () -> Unit): Job? {
                 if (busy) return null
@@ -795,7 +874,6 @@ class MainActivity : ComponentActivity() {
                     busy = false
                 }
             }
-            var importFeedback by remember { mutableStateOf<String?>(null) }
             var importing by remember { mutableStateOf(false) }
             var showImportProgress by remember { mutableStateOf(false) }
             LaunchedEffect(importing) {
@@ -803,51 +881,6 @@ class MainActivity : ComponentActivity() {
                     delay(300)
                     showImportProgress = true
                 } else showImportProgress = false
-            }
-            LaunchedEffect(importResult) {
-                val text = importResult ?: return@LaunchedEffect
-                val started = runTask {
-                    importing = true
-                    importFeedback = null
-                    try {
-                        val result = runSourceRequest {
-                            val candidate = SourceAdapter(applicationContext)
-                            try {
-                                val summary = candidate.importConfig(text)
-                                val config = candidate.snapshot(0).copy(id = IMPORTED_SOURCE_CONFIG, index = -1)
-                                val duplicate = history.customConfigurations().any { saved ->
-                                    saved.id == history.customConfigurationId(config)
-                                }
-                                if (duplicate) null else history.saveCustomConfiguration(config) to summary.compatible
-                            } finally {
-                                candidate.close()
-                            }
-                        }
-                        if (result == null) {
-                            usageAnalytics.action(UsageAction.SourceFailed)
-                            showTvToast("这个影视源已添加")
-                            return@runTask
-                        }
-                        customConfigurations = withContext(Dispatchers.IO) { history.customConfigurations() }
-                        importedConfiguration = result.first
-                        usageAnalytics.action(UsageAction.SourceAdded)
-                        importFeedback = "已添加 ${result.second} 个站点"
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
-                        usageAnalytics.action(UsageAction.SourceFailed)
-                        val reason = (error as? SourceImportFailure)?.message.orEmpty()
-                        showTvToast(when {
-                            reason.contains("网络") || reason.contains("超时") || reason.contains("HTTP") ->
-                                "暂时无法打开链接，请检查网络后重试"
-                            else -> "这个链接无法添加，请检查地址或换一个影视源"
-                        })
-                    } finally {
-                        importing = false
-                        showImportProgress = false
-                    }
-                }
-                if (started == null) showTvToast("正在处理其他操作，请稍后重试")
-                importResult = null
             }
             var leavingPlayback by remember { mutableStateOf(false) }
             fun beforeLeavingPlayback(action: () -> Unit) {
@@ -921,7 +954,6 @@ class MainActivity : ComponentActivity() {
                 selectedSite = site
                 configurationSite = adapter.isConfigurationSite(site.index)
                 if (!alreadyConnected) selectedSource = null
-                featured = null
                 videos = emptyList()
                 loadError = false
                 if (!keepCatalog) navigation.reset()
@@ -943,16 +975,7 @@ class MainActivity : ComponentActivity() {
                     showTvToast(status)
                     return
                 }
-                videos.firstOrNull()?.let { first ->
-                    featured = sourceIo {
-                        try {
-                            adapter.filmDetail(first.id)
-                        } catch (error: Exception) {
-                            if (error is CancellationException) throw error
-                            null
-                        }
-                    }
-                }
+
             }
 
             val browseSites = remember(sites) { adapter.browsableSites() }
@@ -1049,7 +1072,6 @@ class MainActivity : ComponentActivity() {
                 selectedSite = sites.getOrNull(snapshot.index)
                 configurationSite = selectedSite?.let { adapter.isConfigurationSite(it.index) } ?: false
                 videos = emptyList()
-                featured = null
                 loadError = false
                 status = selectedSite?.let { "${it.name} · 尚未连接" } ?: "已加载 ${sites.size} 个站点，请选择站点连接"
             }
@@ -1100,7 +1122,6 @@ class MainActivity : ComponentActivity() {
                     subscriptionUrl = candidate.subscriptionUrl
                     loadError = false
                     videos = selected.second
-                    featured = null
                     status = "${selectedSite?.name.orEmpty()} · 已连接"
                     usageAnalytics.measure(UsageMeasure.SourceInit, SystemClock.elapsedRealtime() - sourceStarted)
                 } catch (error: Exception) {
@@ -1115,6 +1136,50 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(importResult) {
+                val text = importResult ?: return@LaunchedEffect
+                val started = runTask {
+                    importing = true
+                    try {
+                        val result = runSourceRequest {
+                            val candidate = SourceAdapter(applicationContext)
+                            try {
+                                val summary = candidate.importConfig(text)
+                                val config = candidate.snapshot(0).copy(id = IMPORTED_SOURCE_CONFIG, index = -1)
+                                val duplicate = history.customConfigurations().any { saved ->
+                                    saved.id == history.customConfigurationId(config)
+                                }
+                                if (duplicate) null else history.saveCustomConfiguration(config) to summary.compatible
+                            } finally {
+                                candidate.close()
+                            }
+                        }
+                        if (result == null) {
+                            usageAnalytics.action(UsageAction.SourceFailed)
+                            showTvToast("这个影视源已添加")
+                            return@runTask
+                        }
+                        customConfigurations = withContext(Dispatchers.IO) { history.customConfigurations() }
+                        usageAnalytics.action(UsageAction.SourceAdded)
+                        if (result.second == 1) selectSettingsStation(result.first, 0)
+                        else importedConfiguration = result.first
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        usageAnalytics.action(UsageAction.SourceFailed)
+                        val reason = (error as? SourceImportFailure)?.message.orEmpty()
+                        showTvToast(when {
+                            reason.contains("网络") || reason.contains("超时") || reason.contains("HTTP") ->
+                                "暂时无法打开链接，请检查网络后重试"
+                            else -> "这个链接无法添加，请检查地址或换一个影视源"
+                        })
+                    } finally {
+                        importing = false
+                        showImportProgress = false
+                    }
+                }
+                if (started == null) showTvToast("正在处理其他操作，请稍后重试")
+                importResult = null
+            }
             suspend fun checkSourceDirectory(manual: Boolean, showResult: Boolean = false) {
                 if (syncingSources) return
                 if (!managedSources.configured) {
@@ -1510,8 +1575,7 @@ class MainActivity : ComponentActivity() {
                     } else sourceIo { adapter.detail(film.id) }
                     return
                 }
-                val data = featured.takeIf { index == 0 }
-                    ?: sourceIo { adapter.filmDetail(film.id) }
+                val data = homeDetail(film.id)
                 showFilm(film, data, selectedSource, if (playNow) -1 else homeFocus, playNow)
             }
 
@@ -1986,7 +2050,7 @@ class MainActivity : ComponentActivity() {
             suspend fun openSourceHero(index: Int) {
                 val film = videos.getOrNull(index) ?: return
                 showSearchingDetail(film, -1)
-                val data = try { featured.takeIf { index == 0 } ?: sourceIo { adapter.filmDetail(film.id) } }
+                val data = try { homeDetail(film.id) }
                     catch (error: Exception) {
                         if (error is CancellationException) throw error
                         resourceSearch = ResourceSearch.Failed
@@ -2004,6 +2068,8 @@ class MainActivity : ComponentActivity() {
             val updateFocus = remember { FocusRequester() }
             val currentHomeVisible by rememberUpdatedState(homeVisible)
             LaunchedEffect(Unit) {
+                delay(2500)
+                snapshotFlow { currentHomeVisible && !opening && !busy }.first { it }
                 val found = updates.checkForUpdate(manual = false)
                 if (currentHomeVisible) updateNotice = found
             }
@@ -2015,22 +2081,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            var homeRecommendations by remember(tmdb) { mutableStateOf(HomeRecommendations()) }
+            var homeRecommendations by remember(tmdb, tmdb.credentialRevision) { mutableStateOf(HomeRecommendations()) }
             LaunchedEffect(navigation.page, sourceHome, tmdb.credentialRevision) {
                 if (navigation.page != Page.Home || sourceHome) return@LaunchedEffect
                 // A detail return keeps the same rows and positions for focus restoration.
-                if (homeRecommendations.isEmpty || navigation.returnIndex == null && navigation.returnKey == null) {
+                if (homeRecommendations.isEmpty) {
                     val visible = homeRecommendations
                     val cached = tmdb.cachedHomeRecommendations()
                     if (homeRecommendations === visible && !cached.isEmpty) homeRecommendations = cached
                 }
             }
+            var refreshedAt by remember(tmdb.credentialRevision) { mutableLongStateOf(0L) }
             val homeNetwork = remember { Channel<Unit>(Channel.CONFLATED) }
             LaunchedEffect(homeVisible, sourceHome, tmdb.credentialRevision) {
                 if (!homeVisible || sourceHome) return@LaunchedEffect
                 var recovered = false
                 while (isActive) {
+                    if (!recovered && !homeRecommendations.isEmpty && refreshedAt > 0L) {
+                        val remaining = 900_000L - (android.os.SystemClock.elapsedRealtime() - refreshedAt)
+                        if (remaining > 0 && withTimeoutOrNull(remaining) { homeNetwork.receive() } != null) recovered = true
+                    }
                     val refreshed = tmdb.refreshHomeRecommendations(recovered)
+                    if (!refreshed.isEmpty) refreshedAt = android.os.SystemClock.elapsedRealtime()
                     // With no visible rows, publish the first usable snapshot. Otherwise stage the
                     // background update for a fresh entry so a focused card never changes position.
                     if (homeRecommendations.isEmpty && !refreshed.isEmpty) homeRecommendations = refreshed
@@ -2085,6 +2157,11 @@ class MainActivity : ComponentActivity() {
                     runTask { loadSite(site) }
                 }
             }
+            var rapid by remember { mutableStateOf(false) }
+            val heroOnScreen by remember(homeScrollState) {
+                derivedStateOf { homeScrollState.viewportSize == 0 ||
+                    homeScrollState.value < homeScrollState.viewportSize * .74f }
+            }
             val sourceRows by key(selectedSource, selectedSite) {
                 var complete by remember { mutableStateOf(false) }
                 produceState(emptyList<HomeRow>(), sourceHome, homeVisible, selectedSource, busy) {
@@ -2101,6 +2178,9 @@ class MainActivity : ComponentActivity() {
                         val id = category.optString("type_id")
                         val title = category.optString("type_name")
                         if (id.isBlank() || title.isBlank() || !visited.add(id) || value.any { it.key == "site:$id" }) continue
+                        // Leave the source lock free during rapid navigation.
+                        if (value.size >= 2) delay(250)
+                        snapshotFlow { !rapid }.first { it }
                         val films = try {
                             sourceIo { adapter.category(id).map(Film::fromJson).distinctBy { it.id }.take(20) }
                         } catch (error: Exception) {
@@ -2120,26 +2200,21 @@ class MainActivity : ComponentActivity() {
                     HomeRow.tmdb("popular-tv", "热门剧集", homeRecommendations.tv),
                 )
             }
-            val heroFilms = remember(videos, featured) {
-                val first = videos.firstOrNull()
-                val data = featured
-                if (first == null || data == null) videos else listOf(first.copy(
-                    backdrop = data.sourceBackdrop.ifBlank { first.backdrop },
-                    summary = data.summary.ifBlank { first.summary },
-                    year = data.year.ifBlank { first.year },
-                    genre = data.genre.ifBlank { first.genre },
-                    category = data.category.ifBlank { first.category },
-                )) + videos.drop(1)
-            }
             val tmdbHeroes = if (sourceHome) emptyList() else heroPool
             val heroWorks = remember(tmdbHeroes) { tmdbHeroes.associateBy { it.film.id } }
-            val candidates = remember(sourceHome, tmdbHeroes, heroFilms, configurationSite) {
+            val candidates = remember(sourceHome, tmdbHeroes, videos, configurationSite) {
                 if (!sourceHome) tmdbHeroes.map { it.film }
-                else if (configurationSite) emptyList() else heroFilms
+                else if (configurationSite) emptyList() else videos
             }
+            var lastDirection by remember { mutableLongStateOf(-1000L) }
+            var settleKeys by remember { mutableStateOf<Job?>(null) }
             val (liveHero, moveHero) = key(sourceHome, if (sourceHome) selectedSite else null) {
-                rememberHomeSlide(candidates, tmdb, homeVisible, heroFlight == null, heroWorks,
-                    if (sourceHome) heroCount else HeroCounts.last(), allowBackground = !opening)
+                if (sourceHome) key(selectedSource) {
+                    rememberSourceStack(candidates, heroCount, homeVisible && heroOnScreen, !opening && !busy && !rapid) { film ->
+                        homeDetail(film.id)
+                    }
+                } else rememberHomeSlide(candidates, tmdb, homeVisible && heroOnScreen, heroFlight == null, heroWorks,
+                    HeroCounts.last(), allowBackground = !opening && !rapid)
             }
             val searchSites = remember(sites, selectedSite, catalogConfigRevision, subscriptionRevision) {
                 val searchable = adapter.searchableSites()
@@ -2171,10 +2246,21 @@ class MainActivity : ComponentActivity() {
             val lowMemoryDevice = remember {
                 (getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
             }
-            val mayWarmPosters = !opening && homeVisible && hero?.image != null && !busy && !lowMemoryDevice
+            val mayWarmPosters = !rapid && !opening && homeVisible && hero?.image != null && !busy && !lowMemoryDevice
             MaterialTheme(colorScheme = darkColorScheme()) {
+            CompositionLocalProvider(dev.prologue.ui.LocalRapidNavigation provides rapid) {
                 BoxWithConstraints(Modifier.fillMaxSize().onPreviewKeyEvent {
-                    if (opening && it.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) opening = false
+                    val event = it.nativeKeyEvent
+                    if (opening && event.action == KeyEvent.ACTION_DOWN) opening = false
+                    if (event.action == KeyEvent.ACTION_DOWN && event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT &&
+                        navigation.page != Page.Player) {
+                        if (event.repeatCount > 0 || event.eventTime - lastDirection < 180L) {
+                            rapid = true
+                            settleKeys?.cancel()
+                            settleKeys = scope.launch { delay(190); rapid = false }
+                        }
+                        lastDirection = event.eventTime
+                    }
                     false
                 }.background(if (navigation.page == Page.Player) Color.Black else PrologueTokens.Background)) {
                     if (homeVisible) updateNotice?.let { notice ->
@@ -2276,12 +2362,18 @@ class MainActivity : ComponentActivity() {
                             preferences = playback.preferences,
                             onSubtitleInsets = { playerSubtitleInsets = it },
                             onSelect = { line, episode ->
+                                if (navigation.playerReturnsToDetail) { focusPreview = false; restoreLine = false }
                                 val resume = if (line == route && episode == episodeIndex) active?.currentPosition ?: 0L else 0L
                                 runTask { startPlayback(line, episode, resume) }
                             },
                             onExit = {
                                 playerSubtitleInsets = PlayerSubtitleInsets()
-                                if (navigation.playerReturnsToDetail) navigation.closePlayer()
+                                if (navigation.playerReturnsToDetail) {
+                                    if (!restoreLine && (!focusPreview || fullscreenEpisodeKey != null)) {
+                                        fullscreenEpisodeKey = detail?.lines?.getOrNull(route)?.episodes?.getOrNull(episodeIndex)?.id
+                                    }
+                                    navigation.closePlayer()
+                                }
                                 else beforeLeavingPlayback {
                                     if (resolvingSession != null) cancelSourceTask(sourceTask)
                                     stop(save = false)
@@ -2325,21 +2417,24 @@ class MainActivity : ComponentActivity() {
                                     else Modifier,
                                 catalogContentFocus = catalogContentFocus,
                                 searchContentFocus = searchQueryFocus,
+                                settingsFocus = settingsFocus,
                                 updateFocus = updateFocus.takeIf { homeVisible && updateNotice != null },
                             ) { tab ->
                                 if (navigation.page != tab && (tab != Page.Settings || !busy)) {
                                     if (lookupJob?.isActive == true) cancelSourceTask(lookupJob)
                                     if (active != null) stop()
-                                    navigation.select(tab, focusTab = tab == Page.Settings)
+                                    navigation.select(tab, focusTab = false)
                                 }
                             }
                         }
                         if (navigation.page == Page.Home) {
                             val homeStateKey = if (sourceHome) "source:${selectedSite?.index}" else "tmdb"
                             homeRowState.SaveableStateProvider(homeStateKey) {
-                                val tmdbTitles = (heroPool + homeRecommendations.trending + homeRecommendations.recent +
+                                val tmdbTitles = remember(heroPool, homeRecommendations) {
+                                    (heroPool + homeRecommendations.trending + homeRecommendations.recent +
                                     homeRecommendations.rated + homeRecommendations.tv)
-                                    .associate { it.id to it.film.title }
+                                        .associate { it.id to it.film.title }
+                                }
                                 val continueTitles = matchCache.snapshot().entries
                                     .flatMap { (key, cached) ->
                                         tmdbTitles[key.second]?.let { title ->
@@ -2351,6 +2446,7 @@ class MainActivity : ComponentActivity() {
                                     .toMap()
                                 CompositionLocalProvider(LocalHomeArtworkRequests provides !opening) {
                                     HomeScreen(
+                                        rowScroll = rowScroll,
                                         rows = if (opening) {
                                             // The first recommendation shelf can be visible without a watch-history row.
                                             if (history.records.isEmpty()) homeRows.filter { it.films.isNotEmpty() }.take(1)
@@ -2364,7 +2460,7 @@ class MainActivity : ComponentActivity() {
                                                     playTmdb(work, focus)
                                                     return@runTask
                                                 }
-                                                val data = sourceIo { adapter.filmDetail(film.id) }
+                                                val data = homeDetail(film.id)
                                                 showFilm(film, data, selectedSource, focus, playNow = false)
                                             }
                                         },
@@ -2432,7 +2528,6 @@ class MainActivity : ComponentActivity() {
                                         selectedSource = null
                                         configurationSite = false
                                         videos = emptyList()
-                                        featured = null
                                         loadError = false
                                     }
                                 },
@@ -2563,7 +2658,6 @@ class MainActivity : ComponentActivity() {
                                     savedRefreshBusy = false
                                 }
                             }
-                            var importedPicker by remember { mutableStateOf(false) }
                             var focusAfterPanel by remember { mutableStateOf<FocusRequester?>(null) }
                             val changeSourceFocus = remember { FocusRequester() }
                             val addSourceFocus = remember { FocusRequester() }
@@ -2652,7 +2746,8 @@ class MainActivity : ComponentActivity() {
                                     configurationSites.singleOrNull()?.let { openConfiguration(it) }
                                 }
                             }
-                            SettingsScreen(settingsSection, { settingsSection = it },
+                            SettingsScreen(settingsSection, { settingsSection = it }, sectionsFocus = settingsFocus,
+                                settingsTabFocus = tabFocus.last(),
                                 sourceContentFocus = changeSourceFocus.takeUnless { busy }) { section ->
                                 when (section) {
                                     SettingsSection.Sources -> {
@@ -2708,7 +2803,8 @@ class MainActivity : ComponentActivity() {
                                         SettingsAction("字幕背景", checked = style.background) {
                                             prefs.updateStyle(style.copy(background = !style.background))
                                         }
-                                        SettingsAction("字幕位置", destination = true, detail = listOf("底部", "稍高", "较高")[style.position]) { picker = "position" }
+                                        SettingsAction("字幕位置", destination = true, detail = dev.prologue.ui.PlayerSetting.Position.entries[style.position]) { picker = "position" }
+                                        SettingsNote("位置与样式适用于文字字幕。画面内嵌的硬字幕无法调整，图片字幕保留原样")
                                         SettingsNote("字幕语言 ${settingsLanguage(prefs.textLanguage)} · 时间偏移 ${style.offsetMs} ms")
                                         SettingsGroup("音轨")
                                         SettingsNote("首选音轨语言 ${settingsLanguage(prefs.audioLanguage)}")
@@ -2828,7 +2924,6 @@ class MainActivity : ComponentActivity() {
                                             catalogConfigRevision++
                                             sites = adapter.siteOptions()
                                             videos = emptyList()
-                                            featured = null
                                             selectedSite = null
                                             configurationSite = false
                                             selectedSource = null
@@ -2866,7 +2961,7 @@ class MainActivity : ComponentActivity() {
                                 "color" -> SettingsPicker("字幕颜色", listOf("白", "柔黄", "浅蓝"), prefs.style.color, closePicker) {
                                     prefs.updateStyle(prefs.style.copy(color = it))
                                 }
-                                "position" -> SettingsPicker("字幕位置", listOf("底部", "稍高", "较高"), prefs.style.position, closePicker) {
+                                "position" -> SettingsPicker("字幕位置", dev.prologue.ui.PlayerSetting.Position.entries, prefs.style.position, closePicker) {
                                     prefs.updateStyle(prefs.style.copy(position = it))
                                 }
                             }
@@ -2929,21 +3024,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             val imported = importedConfiguration
-                            if (imported != null && !importedPicker) {
-                                SettingsConfirmation("添加成功", importFeedback.orEmpty(), "立即使用",
-                                    close = {
-                                        importedConfiguration = null
-                                        focusAfterPanel = addSourceFocus
-                                    }) {
-                                    importedConfiguration = imported
-                                    importedPicker = true
-                                }
-                            }
-                            if (imported != null && importedPicker) {
+                            if (imported != null) {
                                 val stations = remember(imported) { configurationStations(imported) }
                                 SettingsPicker("选择站点", stations.map { it.name }, -1,
                                     close = {
-                                        importedPicker = false
                                         importedConfiguration = null
                                         focusAfterPanel = addSourceFocus
                                     }) { index -> runTask { selectSettingsStation(imported, stations[index].index) } }
@@ -3269,16 +3353,18 @@ class MainActivity : ComponentActivity() {
                                         focusPreview = focusPreview,
                                         returnEpisodeKey = fullscreenEpisodeKey,
                                         onEpisodeFocusRestored = { fullscreenEpisodeKey = null },
-                                        onFullscreen = { fromPreview, episodeKey ->
+                                        restoreLine = restoreLine,
+                                        onLineRestored = { restoreLine = false },
+                                        onFullscreen = { fromPreview, episodeKey, fromLine ->
                                             if (active != null) {
-                                                fullscreenEpisodeKey = episodeKey
+                                                restoreLine = fromLine; fullscreenEpisodeKey = episodeKey
                                                 focusPreview = fromPreview
                                                 navigation.openPlayer(direct = false)
                                             } else if (!busy && data.lines.getOrNull(route)?.episodes?.isNotEmpty() == true) {
                                                 runTask {
                                                     startPlayback(route, episodeIndex)
                                                     if (active != null && navigation.page == Page.Detail) {
-                                                        fullscreenEpisodeKey = episodeKey
+                                                        restoreLine = fromLine; fullscreenEpisodeKey = episodeKey
                                                         focusPreview = fromPreview
                                                         navigation.openPlayer(direct = false)
                                                     }
@@ -3339,6 +3425,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            }
         }
     }
     private fun captureAnalyticsDisplay(analytics: dev.prologue.analytics.UsageAnalytics) {
@@ -3369,10 +3456,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); foreground = true }
     override fun onPause() { foregroundStartedAt = 0; usageAnalytics.endForeground(); tvToast = null; lastHomeBack = null; homeBackHeld = false; foreground = false; checkpoint(capture = true, refresh = true); super.onPause() }
-    override fun onStop() { super.onStop(); playback.pause() }
+    override fun onStop() { sourceDialog?.dismiss(); super.onStop(); playback.pause() }
     override fun onLowMemory() {
         super.onLowMemory()
         usageAnalytics.action(UsageAction.LowMemory)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) ArtworkCache.trimMemory()
     }
 
     override fun onDestroy() {

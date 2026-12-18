@@ -61,6 +61,9 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +86,7 @@ fun TopNavigation(
     modifier: Modifier = Modifier,
     catalogContentFocus: FocusRequester? = null,
     updateFocus: FocusRequester? = null,
+    settingsFocus: FocusRequester? = null,
     searchContentFocus: FocusRequester? = null,
     onSelect: (Page) -> Unit,
 ) {
@@ -144,7 +148,7 @@ fun TopNavigation(
                     .onFocusChanged {
                         if (it.isFocused) {
                             activeIndex = index
-                            if (!settings) onSelect(tab)
+                            onSelect(tab)
                         }
                     }
                     .focusProperties {
@@ -155,6 +159,7 @@ fun TopNavigation(
                             Page.Home -> homeContentFocus ?: FocusRequester.Cancel
                             Page.Catalog -> catalogContentFocus ?: FocusRequester.Default
                             Page.Search -> searchContentFocus ?: FocusRequester.Cancel
+                            Page.Settings -> settingsFocus ?: FocusRequester.Default
                             else -> FocusRequester.Default
                         }
                     }
@@ -201,6 +206,10 @@ internal const val HomeBackdropHeightFraction = .73f
 
 @Composable
 internal fun HomeBackdrop(slide: HomeSlide, modifier: Modifier) {
+    slide.stack?.let {
+        SourceStackBackdrop(it, modifier)
+        return
+    }
     Box(modifier.background(PrologueTokens.Background)) {
         AnimatedContent(
             targetState = slide.image,
@@ -271,6 +280,7 @@ internal data class HomeRow(
 @OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun HomeScreen(
+    rowScroll: MutableMap<String, LazyListState>,
     rows: List<HomeRow>,
     open: (Film, dev.prologue.TmdbWork?, Int, String) -> Unit,
     hero: HomeSlide?,
@@ -441,7 +451,7 @@ internal fun HomeScreen(
                                 ?: if (hasEntry) homeContentFocus else homeTabFocus
                         }
                     } else null
-                    HomePosterRow(row, posterWidth, base, restore, above, position == visibleRows.lastIndex,
+                    HomePosterRow(row, rowScroll.getOrPut(row.key) { LazyListState() }, posterWidth, base, restore, above, position == visibleRows.lastIndex,
                         focusRestored, open)
                 }
             }
@@ -454,6 +464,7 @@ internal fun HomeScreen(
 @Composable
 private fun HomePosterRow(
     row: HomeRow,
+    state: LazyListState,
     posterWidth: Dp,
     focusBase: Int,
     returnIndex: Int?,
@@ -462,14 +473,18 @@ private fun HomePosterRow(
     focusRestored: () -> Unit,
     open: (Film, dev.prologue.TmdbWork?, Int, String) -> Unit,
 ) {
-    val state = rememberLazyListState()
     Box(Modifier.padding(horizontal = PrologueTokens.Space40)) { SectionTitle(row.title) }
     Spacer(Modifier.height(15.dp))
     RestoreListFocus(state, returnIndex, row.films.size)
-    PrefetchHomePosters(state, posterWidth, row.films, row.works)
+    var visible by remember { mutableStateOf(false) }
+    val load = LocalHomeArtworkRequests.current && visible
+    if (load) PrefetchHomePosters(state, posterWidth, row.films, row.works)
     LazyRow(
         state = state,
-        modifier = Modifier.padding(horizontal = PrologueTokens.Space40 - HomeFocusInset).focusGroup(),
+        modifier = Modifier.onGloballyPositioned { coordinates ->
+            val y = coordinates.positionInRoot().y
+            visible = y < coordinates.findRootCoordinates().size.height && y + coordinates.size.height > 0
+        }.padding(horizontal = PrologueTokens.Space40 - HomeFocusInset).focusGroup(),
         contentPadding = PaddingValues(start = HomeFocusInset, end = HomeFocusInset, top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(HomePosterGap),
     ) {
@@ -483,7 +498,7 @@ private fun HomePosterRow(
                         if (index == 0) left = FocusRequester.Cancel
                         if (index == row.films.lastIndex) right = FocusRequester.Cancel
                     },
-                rating = work?.film?.rating, image = work?.poster, homeStyle = true,
+                rating = work?.film?.rating, image = work?.poster, homeStyle = true, loadPoster = load,
                 bottomFocusInset = if (lastRow) PrologueTokens.Space48 else 0.dp,
                 onClick = { open(film, work, focusBase + index, row.key) },
             )
@@ -519,18 +534,18 @@ internal fun HomeHero(
         Column(Modifier.align(Alignment.BottomStart)
             .padding(start = PrologueTokens.Space40, top = PrologueTokens.Space16, bottom = bottomSpace)
             .fillMaxWidth(.46f)) {
-            Crossfade(Triple(slide.film, slide.logo, slide.displayTitle), animationSpec = TvMotion.hero(),
+            if (slide.stack != null) SourceStackInfo(slide.film) else Crossfade(Triple(slide.film, slide.logo, if (slide.titlePending) "" else slide.displayTitle), animationSpec = TvMotion.hero(),
                 label = "hero information") { (film, bitmap, title) ->
                 Column {
                     Box(Modifier.fillMaxWidth().height(titleSlotHeight).homeFlightLayer(departure, end = .54f), contentAlignment = Alignment.BottomStart) {
                         if (bitmap != null) {
                             Column(Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                LogoArtwork(bitmap, null, maxHeight = 96.dp)
+                                LogoArtwork(bitmap, null, maxHeight = 112.dp, home = true)
                                 Text(title, color = PrologueTokens.TextSecondary, fontSize = PrologueTokens.Metadata,
                                     lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                        } else {
+                        } else if (title.isNotEmpty()) {
                             HeroTitle(title)
                         }
                     }
@@ -756,6 +771,7 @@ internal fun Poster(
     showMetadata: Boolean = true,
     portraitOnly: Boolean = false,
     homeStyle: Boolean = false,
+    loadPoster: Boolean = true,
     bottomFocusInset: Dp = 0.dp,
     supporting: (@Composable () -> Unit)? = null,
     posterContent: (@Composable () -> Unit)? = null,
@@ -767,7 +783,7 @@ internal fun Poster(
     var focused by remember { mutableStateOf(false) }
     val shape = if (homeStyle) PrologueTokens.Poster.HomeShape else PrologueTokens.CardShape
     val focusAmount = animateFloatAsState(
-        if (focused) 1f else 0f, TvMotion.focus(focused), label = "poster focus",
+        if (focused) 1f else 0f, if (LocalRapidNavigation.current) androidx.compose.animation.core.snap() else TvMotion.focus(focused), label = "poster focus",
     )
     val imageFrame: @Composable (Modifier) -> Unit = { frame ->
         Box(frame.clip(shape)) {
@@ -781,7 +797,7 @@ internal fun Poster(
                 posterContent()
             } else {
                 Artwork(film.poster, posterDecodeSize(width), Modifier.matchParentSize(), preferred = image, home = true, portraitOnly = portraitOnly,
-                    allowLoad = !homeStyle || LocalHomeArtworkRequests.current)
+                    allowLoad = loadPoster && (!homeStyle || LocalHomeArtworkRequests.current))
             }
             CardFocusRim(Modifier.matchParentSize(), focusAmount, shape)
         }

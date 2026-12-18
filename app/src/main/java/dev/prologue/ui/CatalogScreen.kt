@@ -326,6 +326,7 @@ internal fun CatalogScreen(
     }
     val target = restore
     LaunchedEffect(grid, target) {
+        if (target != null && grid.layoutInfo.visibleItemsInfo.isEmpty()) androidx.compose.runtime.withFrameNanos { }
         if (target != null && target in state.films.indices &&
             grid.layoutInfo.visibleItemsInfo.none { it.index == target }) grid.scrollToItem(target)
     }
@@ -443,7 +444,7 @@ internal fun CatalogScreen(
             state.films.isEmpty() && state.pageError -> CatalogStatus("影片加载失败", checkUpdates = checkSourceUpdates, updateLabel = updateLabel) { state.pageError = false }
             state.films.isEmpty() -> CatalogStatus("这个分类暂无影片")
             else -> {
-                PrefetchGridPosters(grid, width, state.films.size, columns) { state.films[it] }
+                PrefetchGridPosters(grid, width, state.films.size, columns) { state.films.getOrNull(it) }
                 val gridFocus = rememberGridFocus(grid, columns, state.films.size, state.pageError)
                 val priorFocus = remember(state) { FocusRequester() }
                 val priorId = state.focusedFilmId

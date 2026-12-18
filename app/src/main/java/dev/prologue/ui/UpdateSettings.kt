@@ -35,11 +35,11 @@ internal fun UpdateNotice(
             .padding(start = 14.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Update available · v${release.version}", color = PrologueTokens.TextSecondary,
+        Text("发现新版本 · v${release.version}", color = PrologueTokens.TextSecondary,
             fontSize = PrologueTokens.Caption)
         MistButton(update, Modifier.focusRequester(focus)
             .onFocusChanged { onFocus(it.isFocused) }
-            .focusProperties { left = previous; up = previous }) { Text("Update") }
+            .focusProperties { left = previous; up = previous }) { Text("更新") }
     }
 }
 
@@ -59,7 +59,7 @@ internal fun UpdateSettings(updates: AppUpdates, scope: CoroutineScope) {
             retain = true,
         )
     }
-    SettingsAction("Check for Updates", enabled = !updates.checking && updates.progress == null &&
+    SettingsAction(if (updates.checking) "正在检查更新…" else "检查更新", enabled = !updates.checking && updates.progress == null &&
         updates.ready == null) {
         scope.launch { updates.checkForUpdate(manual = true) }
     }
@@ -72,7 +72,7 @@ internal fun UpdateSettings(updates: AppUpdates, scope: CoroutineScope) {
         val ready = updates.ready
         when {
             progress != null -> {
-                SettingsNote("正在下载 · $progress%")
+                if (progress > 0) SettingsNote("正在下载 · $progress%") else if (updates.status.isEmpty()) SettingsNote("正在连接下载服务器…")
                 SettingsAction("取消下载") { updates.cancel() }
             }
             ready != null -> {
@@ -97,7 +97,7 @@ internal fun UpdateSettings(updates: AppUpdates, scope: CoroutineScope) {
                 }
                 SettingsAction("删除下载") { updates.installerReturned("已删除下载", retain = false) }
             }
-            else -> SettingsAction("Update", enabled = !updates.checking) { updates.download(scope) }
+            else -> SettingsAction("下载更新", enabled = !updates.checking) { updates.download(scope) }
         }
     }
 }

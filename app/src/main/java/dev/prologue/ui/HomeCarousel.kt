@@ -36,6 +36,8 @@ internal data class HomeSlide(
     val count: Int = 1,
     val work: TmdbWork? = null,
     val displayTitle: String = film.title,
+    val stack: List<StackCover>? = null,
+    val titlePending: Boolean = false,
 )
 
 private suspend fun prepareSlide(film: Film, work: TmdbWork?, tmdb: TmdbArtwork): HomeSlide = coroutineScope {
@@ -101,7 +103,7 @@ internal fun rememberHomeSlide(films: List<Film>, tmdb: TmdbArtwork, visible: Bo
             return@LaunchedEffect
         }
         if (!visible || !ready) {
-            prepared.clear()
+            prepared.keys.retainAll(listOfNotNull(current?.slot, nextIndex))
             return@LaunchedEffect
         }
         val requested = requestedSlot
@@ -151,30 +153,43 @@ internal fun rememberHomeSlide(films: List<Film>, tmdb: TmdbArtwork, visible: Bo
     }
         }
     val active = current
-    // The backdrop can come straight from disk while logo metadata or pixels
-    // still need the network. Tie the load to the visible film, not the backdrop.
-    val logo by key(active?.film?.id, active?.work?.id, tmdb.credentialRevision) {
-        produceState<Bitmap?>(null, visible, ready) {
-            if (!visible || !ready || active == null || value != null) return@produceState
-            val started = SystemClock.elapsedRealtime()
-            val artwork = withTimeoutOrNull(5_500) {
-                val work = active.work
-                if (work == null) tmdb.images(active.film.artworkQuery, home = true)
-                else tmdb.images(work, home = true)
-            }
-            for (candidate in artwork?.heroLogos.orEmpty()) {
-                val bitmap = ArtworkCache.loadTmdb(candidate, 500, home = true) ?: continue
-                value = bitmap
-                if (BuildConfig.DEBUG) Log.d("PrologueHeroLogo",
-                    "shown id=${active.film.id} path=${candidate.path} elapsed=${SystemClock.elapsedRealtime() - started}ms")
+    // Keep title artwork across rotations and start decoding the next wordmark
+    // while the current film is on screen. Never clear a hit to start a new request.
+    val logos = remember(tmdb.credentialRevision) { mutableStateMapOf<String, Bitmap?>() }
+    LaunchedEffect(candidates) {
+        logos.keys.retainAll(candidates.map { it.id }.toSet())
+    }
+    val slot = active?.slot ?: 0
+    val activeId = active?.film?.id
+    val following = candidates.getOrNull((slot + 1) % candidates.size.coerceAtLeast(1))?.id
+    for (id in listOfNotNull(activeId, following).distinct()) key(id) {
+        val work = works[id]
+        LaunchedEffect(work, visible, ready, candidates, tmdb.credentialRevision) {
+            if (!visible || !ready || work == null || logos.containsKey(id)) return@LaunchedEffect
+            val candidatesForLogo = withTimeoutOrNull(5500) {
+                tmdb.images(work, home = true)?.heroLogos
+            } ?: return@LaunchedEffect
+            if (candidatesForLogo.isEmpty()) logos[id] = null
+            for (image in candidatesForLogo) {
+                val bitmap = ArtworkCache.loadTmdb(image, 500, home = true) ?: continue
+                logos[id] = bitmap
                 break
             }
-            if (BuildConfig.DEBUG && value == null) Log.d("PrologueHeroLogo", "text id=${active.film.id}")
+        }
+    }
+    // Choose the title presentation once for this visit. A late logo is kept for
+    // the next rotation rather than replacing a readable title mid-slide.
+    var settled by remember(activeId, tmdb.credentialRevision) { mutableStateOf(false) }
+    val logo = activeId?.let { logos[it] }.takeUnless { settled }
+    LaunchedEffect(activeId, logo, visible) {
+        if (visible && activeId != null && logo == null) {
+            delay(550)
+            settled = true
         }
     }
     val displayed = active?.let { slide ->
         val upgrade = highResolution?.takeIf { it.tmdbImage == slide.image?.tmdbImage }
-        slide.copy(image = upgrade ?: slide.image, logo = logo)
+        slide.copy(image = upgrade ?: slide.image, logo = logo, titlePending = !settled && !logos.containsKey(slide.film.id))
     }
     return (displayed ?: candidates.firstOrNull()?.let {
         HomeSlide(it, count = candidates.size, work = works[it.id])

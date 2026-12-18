@@ -65,7 +65,11 @@ internal object ArtworkCache {
         if (diskClient != null) return
         val manager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val heapMiB = manager?.memoryClass ?: 128
-        bitmaps.resize((heapMiB / 5).coerceIn(12, if (manager?.isLowRamDevice == true) 28 else 72) * 1024 * 1024)
+        bitmaps.resize((heapMiB / 5).coerceIn(12, when {
+            manager?.isLowRamDevice == true -> 28
+            constrainedProcess -> 40
+            else -> 72
+        }) * 1024 * 1024)
         val analytics = dev.prologue.analytics.UsageAnalytics.get(context)
         val measureTmdb = analytics.networkMeasurement(image = true)
         diskClient = client.newBuilder()
@@ -91,7 +95,8 @@ internal object ArtworkCache {
             }.build()
     }
 
-    private val slots = Semaphore(3)
+    private val constrainedProcess = android.os.Build.VERSION.SDK_INT < 23 || !android.os.Process.is64Bit()
+    private val slots = Semaphore(if (constrainedProcess) 2 else 3)
     private val tmdbLocks = List(8) { Mutex() }
     private val sourceLocks = List(32) { Mutex() }
     private val prefetchSlot = Semaphore(1)
@@ -99,6 +104,8 @@ internal object ArtworkCache {
     private val bitmaps = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+
+    fun trimMemory() = bitmaps.trimToSize(bitmaps.maxSize() / 3)
 
     fun diskBytes(): Long? = diskClient?.cache()?.size()
 
@@ -131,6 +138,7 @@ internal object ArtworkCache {
 
     suspend fun prefetchPoster(film: Film, size: Int, preferred: TmdbImage?) {
         prefetchSlot.withPermit {
+            if (slots.availablePermits < 2) return@withPermit
             if (preferred == null || loadTmdb(preferred, size, home = true) == null) {
                 load(film.poster, size)
             }
@@ -220,6 +228,7 @@ internal object ArtworkCache {
     }
 }
 
+internal val LocalRapidNavigation = compositionLocalOf { false }
 internal val LocalHomeArtworkRequests = compositionLocalOf { true }
 
 @Composable
@@ -243,9 +252,10 @@ internal fun posterDecodeSize(width: Dp): Int = with(LocalDensity.current) {
 }
 
 @Composable
-internal fun PrefetchGridPosters(grid: LazyGridState, width: Dp, count: Int, columns: Int, filmAt: (Int) -> Film) {
+internal fun PrefetchGridPosters(grid: LazyGridState, width: Dp, count: Int, columns: Int, decodeSize: Int? = null, filmAt: (Int) -> Film?) {
+    if (LocalRapidNavigation.current) return
     val lookup by rememberUpdatedState(filmAt)
-    val size = posterDecodeSize(width)
+    val size = decodeSize ?: posterDecodeSize(width)
     LaunchedEffect(grid, size, columns, count) {
         snapshotFlow {
             grid.layoutInfo.visibleItemsInfo.map { it.index }.filter { it < count }.let { visible ->
@@ -255,9 +265,9 @@ internal fun PrefetchGridPosters(grid: LazyGridState, width: Dp, count: Int, col
             if (visible != null) {
                 delay(160)
                 val range = (visible.last + 1)..minOf(count - 1, visible.last + columns)
-                for (index in range) ArtworkCache.prefetchPoster(lookup(index), size, null)
+                for (index in range) lookup(index)?.let { ArtworkCache.prefetchPoster(it, size, null) }
                 for (index in (visible.first - 1) downTo maxOf(0, visible.first - columns)) {
-                    ArtworkCache.prefetchPoster(lookup(index), size, null)
+                    lookup(index)?.let { ArtworkCache.prefetchPoster(it, size, null) }
                 }
             }
         }
@@ -267,7 +277,7 @@ internal fun PrefetchGridPosters(grid: LazyGridState, width: Dp, count: Int, col
 @Composable
 internal fun PrefetchHomePosters(state: LazyListState, width: Dp, films: List<Film>, images: Map<String, dev.prologue.TmdbWork>) {
     val size = posterDecodeSize(width)
-    val allowLoad = LocalHomeArtworkRequests.current
+    val allowLoad = LocalHomeArtworkRequests.current && !LocalRapidNavigation.current
     LaunchedEffect(state, size, films, images, allowLoad) {
         if (!allowLoad) return@LaunchedEffect
         snapshotFlow {
@@ -277,7 +287,7 @@ internal fun PrefetchHomePosters(state: LazyListState, width: Dp, films: List<Fi
         }.collectLatest { range ->
             if (range != null) {
                 delay(300)
-                for (index in listOf(range.last + 1, range.first - 1)) {
+                for (index in listOf(range.last + 1, range.last + 2, range.first - 1)) {
                     val film = films.getOrNull(index) ?: continue
                     ArtworkCache.prefetchPoster(film, size, images[film.id]?.poster)
                 }
@@ -291,13 +301,17 @@ private fun ArtworkImage(
     url: String, size: Int, modifier: Modifier, preferred: TmdbImage?,
     preferredSize: Int, home: Boolean, portraitOnly: Boolean, allowLoad: Boolean,
 ) {
+    val rapid = LocalRapidNavigation.current
     val source = key(url, size) {
-        produceState<Bitmap?>(ArtworkCache.memory(url, size), allowLoad) {
+        produceState<Bitmap?>(ArtworkCache.memory(url, size), allowLoad, rapid, preferred) {
+            if (value == null && allowLoad && (rapid || preferred != null)) delay(if (rapid) 140 else 100)
+            if (preferred != null && ArtworkCache.memory(preferred, preferredSize) != null) return@produceState
             if (allowLoad && value == null) value = ArtworkCache.load(url, size)
         }.value
     }
     val tmdb = key(preferred, preferredSize) {
-        produceState<Bitmap?>(preferred?.let { ArtworkCache.memory(it, preferredSize) }, allowLoad) {
+        produceState<Bitmap?>(preferred?.let { ArtworkCache.memory(it, preferredSize) }, allowLoad, rapid) {
+            if (rapid && preferred != null && allowLoad && value == null) delay(140)
             if (allowLoad && value == null) value = preferred?.let { ArtworkCache.loadTmdb(it, preferredSize, home = home) }
         }.value
     }
@@ -325,11 +339,12 @@ internal fun ClearLogo(
 }
 
 @Composable
-internal fun LogoArtwork(bitmap: Bitmap, title: String?, maxHeight: Dp) {
+internal fun LogoArtwork(bitmap: Bitmap, title: String?, maxHeight: Dp, home: Boolean = false) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val ratio = bitmap.width.toFloat() / bitmap.height
         // Give square and stacked artwork height, while keeping wordmarks on a wider measure.
-        val width = logoWidth(ratio, maxWidth.value, maxHeight.value).dp
+        val target = logoWidth(ratio, maxWidth.value, maxHeight.value)
+        val width = if (home) minOf(maxWidth, maxHeight * ratio, (target * 1.2f).dp) else target.dp
         Image(bitmap.asImageBitmap(), title, Modifier.size(width, width / ratio), contentScale = ContentScale.Fit)
     }
 }

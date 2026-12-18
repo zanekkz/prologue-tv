@@ -26,7 +26,7 @@ internal data class UpdateRelease(
 internal class AppUpdates(private val context: Context) {
     private val telemetry = UsageAnalytics.get(context)
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(9, TimeUnit.SECONDS)
         .followSslRedirects(false).build()
     private val directory = File(context.cacheDir, "app-update")
     private val installed = context.packageManager.getPackageInfo(context.packageName, signatureFlags())
@@ -59,23 +59,20 @@ internal class AppUpdates(private val context: Context) {
         private set
 
     suspend fun checkForUpdate(manual: Boolean): UpdateRelease? {
+        if (context.packageName == "dev.prologue.test") {
+            if (manual) status = "独立测试版不接收正式版更新，请手动安装新版测试包"
+            return null
+        }
         if (checking || progress != null || ready != null) return null
         if (!manual && automaticChecked) return null
         if (!manual) automaticChecked = true
         checking = true
         if (manifests.isNotEmpty()) telemetry.action(UsageAction.UpdateCheck)
-        if (manual) status = "Checking for updates…"
+        if (manual) status = ""
         try {
             val found = withContext(Dispatchers.IO) {
                 cleanPreviousDownload()
-                var result: UpdateRelease? = null
-                for (url in manifests) {
-                    result = runCatching {
-                        readManifest(url)
-                    }.getOrElse { if (it is CancellationException) throw it else null }
-                    if (result != null) break
-                }
-                result
+                resolveUpdate(manifests, installed.versionNumber(), ::readManifest)
             }
             release = found?.takeIf { it.code > installed.versionNumber() }
             if (manifests.isNotEmpty()) UsageAnalytics.get(context).action(when {
@@ -85,8 +82,8 @@ internal class AppUpdates(private val context: Context) {
             })
             if (manual) status = when {
                 manifests.isEmpty() -> "更新地址尚未配置"
-                found == null -> "无法检查更新，请重试"
-                release == null -> "Up to date"
+                found == null -> "暂时无法获取版本信息，请检查网络后重试"
+                release == null -> "已是最新版本"
                 else -> ""
             }
             return release
@@ -95,8 +92,8 @@ internal class AppUpdates(private val context: Context) {
         }
     }
 
-    private suspend fun readManifest(url: String): UpdateRelease = runInterruptible {
-        client.newCall(request(url)).apply { timeout().timeout(8, TimeUnit.SECONDS) }.execute().use { response ->
+    private suspend fun readManifest(url: String): UpdateRelease =
+        client.newCall(request(url)).apply { timeout().timeout(8, TimeUnit.SECONDS) }.readOrNull { response ->
             check(response.isSuccessful)
             val input = checkNotNull(response.body()).byteStream()
             val bytes = input.readNBytesCompat(65_537)
@@ -105,21 +102,21 @@ internal class AppUpdates(private val context: Context) {
             val version = json.getString("versionName")
             val code = json.getLong("versionCode")
             check(code > 0 && version.isNotBlank() && version.length <= 80)
-            // The original public release omitted this field. Its already older code cannot be installed.
-            val legacyCurrent = !json.has("applicationId") && code <= installed.versionNumber()
-            check(legacyCurrent || json.getString("applicationId") == context.packageName)
+            check(json.getString("applicationId") == context.packageName)
+            check(code >= installed.versionNumber())
             val apk = json.getJSONObject("apks").getJSONObject(checkNotNull(abi))
             val sha = apk.getString("sha256").lowercase()
             val size = apk.getLong("size")
             val primary = apk.getString("github")
             val mirror = apk.optString("gitee").takeIf(String::isNotBlank)
-            val urls = listOfNotNull(primary, mirror).distinct()
+            val urls = if (url == context.getString(R.string.update_mirror)) {
+                listOfNotNull(mirror, primary).distinct()
+            } else listOfNotNull(primary, mirror).distinct()
             urls.forEach(::request)
             check(size in 1..500_000_000 && sha.matches(Regex("[a-f0-9]{64}")))
             UpdateRelease(code, version, json.optString("notes").take(3000),
                 apk.getString("versionName"), size, sha, urls)
-        }
-    }
+        } ?: throw IOException("Invalid or unavailable update manifest")
 
     fun download(scope: CoroutineScope) {
         val target = release ?: return
@@ -135,7 +132,11 @@ internal class AppUpdates(private val context: Context) {
                     directory.mkdirs()
                     val partial = File(directory, "partial.apk")
                     try {
-                        for (url in target.urls) {
+                        val pending = target.urls.toMutableList()
+                        var retry = false
+                        var checkMirror = pending.size == 1 && manifests.size > 1
+                        while (pending.isNotEmpty()) {
+                            val url = pending.removeAt(0)
                             ensureActive()
                             partial.delete()
                             if (directory.usableSpace < target.size + 8_388_608) {
@@ -143,9 +144,13 @@ internal class AppUpdates(private val context: Context) {
                                 break
                             }
                             try {
+                                if (retry) withContext(Dispatchers.Main) {
+                                    status = "已切换下载地址，重新下载中"
+                                }
                                 fetch(url, target, partial) { value ->
                                     withContext(Dispatchers.Main) { progress = value }
                                 }
+                                withContext(Dispatchers.Main) { progress = 0; status = "正在校验安装包…" }
                                 verifyPackage(partial, target)
                                 val verified = File(directory, "update.apk")
                                 check(partial.renameTo(verified))
@@ -153,7 +158,22 @@ internal class AppUpdates(private val context: Context) {
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
-                                failure = "下载或安装包校验失败，请重试"
+                                retry = true
+                                withContext(Dispatchers.Main) { progress = 0; status = "正在尝试备用下载地址…" }
+                                failure = "下载中断或安装包校验未通过，请重新下载"
+                                // GitHub metadata can succeed even when its asset CDN is blocked.
+                                if (checkMirror) {
+                                    checkMirror = false
+                                    val alternate = try {
+                                        readManifest(manifests.last())
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (_: Exception) { null }
+                                    if (alternate != null && alternate.code == target.code &&
+                                        alternate.sha == target.sha && alternate.size == target.size) {
+                                        pending.addAll(alternate.urls.filterNot { it in target.urls })
+                                    }
+                                }
                             }
                         }
                         null
@@ -163,7 +183,7 @@ internal class AppUpdates(private val context: Context) {
                 }
                 ready = file
                 telemetry.action(if (file == null) UsageAction.UpdateDownloadFailed else UsageAction.UpdateDownloadOk)
-                if (file == null) status = failure
+                status = if (file == null) failure else "校验通过，可以安装"
             } catch (e: CancellationException) {
                 telemetry.action(UsageAction.UpdateDownloadCancelled)
                 status = "已取消下载"
@@ -216,7 +236,7 @@ internal class AppUpdates(private val context: Context) {
                             check(total <= target.size)
                             output.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
-                            val percent = (total * 100 / target.size).toInt()
+                            val percent = (total * 100 / target.size).toInt().coerceAtMost(99)
                             if (last != percent) { last = percent; report(percent) }
                         }
                     }
@@ -263,3 +283,29 @@ private fun android.content.pm.PackageInfo.versionNumber() =
     if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
 
 class UpdateFileProvider : androidx.core.content.FileProvider()
+
+// Give GitHub a head start. A stale mirror must not hide a newer primary release.
+internal suspend fun resolveUpdate(
+    urls: List<String>, installed: Long, read: suspend (String) -> UpdateRelease?,
+): UpdateRelease? = coroutineScope {
+    suspend fun attempt(url: String) = try { read(url) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    val primary = async { attempt(urls.firstOrNull() ?: return@async null) }
+    val fallback = urls.getOrNull(1) ?: return@coroutineScope primary.await()
+    val early = withTimeoutOrNull(1200) { primary.await() }
+    if (early != null) return@coroutineScope early
+    val mirror = async { attempt(fallback) }
+    kotlinx.coroutines.selects.select {
+        primary.onAwait { result ->
+            if (result != null) mirror.cancel()
+            result ?: mirror.await()
+        }
+        mirror.onAwait { result ->
+            if (result != null && result.code > installed) {
+                primary.cancel()
+                result
+            } else primary.await() ?: result
+        }
+    }
+}

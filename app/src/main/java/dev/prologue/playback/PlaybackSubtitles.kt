@@ -92,7 +92,7 @@ internal class PlaybackPreferences(context: Context) {
 
     var style by mutableStateOf(SubtitleStyle(
         store.getInt("size", 1).coerceIn(0, 2), store.getInt("color", 0).coerceIn(0, 2),
-        store.getBoolean("background", true), store.getInt("position", 0).coerceIn(0, 2),
+        store.getBoolean("background", true), store.getInt("position", 0).coerceIn(0, 3),
         store.getInt("offsetMs", 0).coerceIn(-10_000, 10_000),
     ))
         private set

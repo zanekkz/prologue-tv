@@ -88,6 +88,8 @@ class TvNavigation {
 @Composable
 fun RestoreListFocus(state: LazyListState, index: Int?, itemCount: Int) {
     LaunchedEffect(index, itemCount) {
+        // Let LazyRow restore its saved offset before deciding a seek is needed.
+        if (index != null && state.layoutInfo.visibleItemsInfo.isEmpty()) withFrameNanos { }
         if (index != null && index in 0 until itemCount &&
             state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
             state.scrollToItem(index)

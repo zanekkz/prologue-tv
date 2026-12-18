@@ -105,7 +105,9 @@ internal fun DetailScreen(
     onVideoBounds: (Rect) -> Unit,
     returnEpisodeKey: String?,
     onEpisodeFocusRestored: () -> Unit,
-    onFullscreen: (fromPreview: Boolean, episodeKey: String?) -> Unit,
+    restoreLine: Boolean,
+    onLineRestored: () -> Unit,
+    onFullscreen: (fromPreview: Boolean, episodeKey: String?, fromLine: Boolean) -> Unit,
     onSelect: (Int, Int) -> Unit,
     archiveKey: TmdbId? = null,
     cachedMetadata: DetailMetadata? = null,
@@ -153,7 +155,9 @@ internal fun DetailScreen(
     }
     val searching = resourceSearch == ResourceSearch.Searching
     val preferPreviewFocus = remember { focusPreview || searching }
-    var entryFocused by remember { mutableStateOf(restoreEpisode != null) }
+    val lineTarget = lineIndex.takeIf { restoreLine && playable }
+    dev.prologue.navigation.RestoreListFocus(lineState, lineTarget, detail.lines.size)
+    var entryFocused by remember { mutableStateOf(restoreEpisode != null || lineTarget != null) }
     val onEntryFocused = { entryFocused = true }
     val canRetrySearch = !playable && resourceSearch in listOf(ResourceSearch.Failed, ResourceSearch.Partial)
     val searchMessage = when (resourceSearch) {
@@ -238,7 +242,7 @@ internal fun DetailScreen(
                             modifier = Modifier.pageFocus(!entryFocused && !preferPreviewFocus, requester = playFocus, onRestored = onEntryFocused)
                                 .focusProperties { right = detailsFocus },
                             primary = true,
-                            onClick = { onFullscreen(false, null) },
+                            onClick = { onFullscreen(false, null, false) },
                         )
                     }
                     if (browseSeasons == null && canBrowseOtherResources && (playable || searchMessage != null)) {
@@ -274,7 +278,7 @@ internal fun DetailScreen(
                     .then(if (playable) Modifier.clickable(role = Role.Button, onClick = {
                         if (canRetryPlayback || previewIdle) {
                             if (!loading) onSelect(lineIndex, episodeIndex)
-                        } else onFullscreen(true, null)
+                        } else onFullscreen(true, null, false)
                     }) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
@@ -318,8 +322,8 @@ internal fun DetailScreen(
                         }
                     }
                 }
-                if (visual != null && previewFocused) {
-                    Box(Modifier.matchParentSize().border(2.dp, visual.highlight, previewShape))
+                if (previewFocused) {
+                    Box(Modifier.matchParentSize().border(2.dp, visual?.highlight ?: PrologueTokens.Settings.FocusEdge, previewShape))
                 }
             }
         }
@@ -362,7 +366,11 @@ internal fun DetailScreen(
                             label = name, modifier = Modifier.widthIn(max = 160.dp),
                             current = index == selectedStation,
                             choice = true,
-                            onClick = { onStation(index) },
+                            onClick = {
+                                if (index == selectedStation && playable && !loading && !stationSwitchPending && failure == null)
+                                    onFullscreen(false, null, false)
+                                else if (index != selectedStation || failure != null) onStation(index)
+                            },
                         )
                     }
                 }
@@ -377,12 +385,14 @@ internal fun DetailScreen(
                     itemsIndexed(detail.lines) { index, line ->
                         DetailControl(
                             label = line.label,
-                            modifier = Modifier.widthIn(max = 160.dp),
+                            modifier = Modifier.widthIn(max = 160.dp).pageFocus(index == lineTarget, onLineRestored),
                             current = index == lineIndex,
                             choice = true,
                             enabled = line.episodes.isNotEmpty(),
                             onClick = {
-                                if (!loading && (index != lineIndex || !hasFrame)) {
+                                if (!loading && index == lineIndex && failure == null) {
+                                    onFullscreen(false, null, true)
+                                } else if (!loading) {
                                     val lastEpisode = linePositions[index]
                                     val position = line.episodes.indexOfFirst { it.id == lastEpisode }
                                     onSelect(index, position.coerceAtLeast(0))
@@ -482,8 +492,8 @@ internal fun DetailScreen(
                         playing = index == episodeIndex && playing,
                         onClick = {
                             if (!loading) {
-                                if (index == episodeIndex && hasFrame && failure == null) {
-                                    onFullscreen(false, episode.id)
+                                if (index == episodeIndex && failure == null && !previewIdle) {
+                                    onFullscreen(false, episode.id, false)
                                 } else if (index != episodeIndex || !hasFrame || failure != null) {
                                     onSelect(lineIndex, index)
                                 }

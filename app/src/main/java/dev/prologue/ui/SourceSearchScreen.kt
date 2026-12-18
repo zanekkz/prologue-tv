@@ -290,6 +290,7 @@ internal fun SourceSearchScreen(
     }
     val target = restore
     LaunchedEffect(grid, target) {
+        if (target != null && grid.layoutInfo.visibleItemsInfo.isEmpty()) androidx.compose.runtime.withFrameNanos { }
         if (target != null && grid.layoutInfo.visibleItemsInfo.none { it.index == target }) grid.scrollToItem(target)
     }
     val keyboardFocus = remember { FocusRequester() }
@@ -569,6 +570,9 @@ internal fun SourceSearchScreen(
                     val entryIndex = if (grid.layoutInfo.visibleItemsInfo.any { it.index == preferredIndex }) {
                         preferredIndex
                     } else firstVisible
+                    if (state.results.isNotEmpty()) {
+                        PrefetchGridPosters(grid, width, state.results.size, columns, 320) { state.results.getOrNull(it)?.film }
+                    }
                     val gridFocus = rememberGridFocus(grid, columns, state.results.size, keepFocusOnReflow = true)
                     LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
                         modifier = with(gridFocus) { Modifier.fillMaxSize().graphicsLayer {
@@ -663,10 +667,15 @@ private fun SearchTags(
 private fun SearchResultPoster(film: Film, state: SourceSearchState, tmdb: TmdbArtwork) {
     val size = 320
     val cached = ArtworkCache.memory(film.poster, size)?.takeIf { it.height > it.width }
+    val rapid = LocalRapidNavigation.current
     val artwork by key(film, tmdb.credentialRevision) {
-        produceState<PosterArtwork>(cached?.let { PosterArtwork.Image(it) } ?: PosterArtwork.Loading) {
+        produceState<PosterArtwork>(cached?.let { PosterArtwork.Image(it) } ?: PosterArtwork.Loading, rapid) {
+            if (rapid || value is PosterArtwork.Image) return@produceState
             val source = cached ?: ArtworkCache.load(film.poster, size)?.takeIf { it.height > it.width }
-            val bitmap = source ?: state.poster(film, tmdb)?.let { image ->
+            val bitmap = source ?: run {
+                delay(180)
+                state.poster(film, tmdb)
+            }?.let { image ->
                 ArtworkCache.loadTmdb(image, size, home = true)?.also {
                     if (dev.prologue.BuildConfig.DEBUG) Log.d("PrologueSearchPoster", "fallback ${image.path}")
                 }
@@ -683,9 +692,7 @@ private fun SearchResultPoster(film: Film, state: SourceSearchState, tmdb: TmdbA
         is PosterArtwork.Image -> Unit
     }
     val bitmap = (artwork as? PosterArtwork.Image)?.bitmap
-    AnimatedVisibility(bitmap != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(120))) {
-        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-    }
+    bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
 }
 
 private sealed interface PosterArtwork {

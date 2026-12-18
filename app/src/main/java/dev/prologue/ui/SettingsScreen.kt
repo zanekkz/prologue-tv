@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -50,10 +51,11 @@ private val settings = PrologueTokens.Settings
 internal fun SettingsScreen(
     section: SettingsSection,
     select: (SettingsSection) -> Unit,
+    sectionsFocus: FocusRequester,
+    settingsTabFocus: FocusRequester,
     sourceContentFocus: FocusRequester? = null,
     content: @Composable ColumnScope.(SettingsSection) -> Unit,
 ) {
-    val sectionsFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
     Row(
         Modifier.fillMaxSize().background(PrologueTokens.Background).padding(horizontal = PrologueTokens.Space40, vertical = PrologueTokens.Space12),
@@ -64,7 +66,10 @@ internal fun SettingsScreen(
             SettingsSection.entries.forEach { item ->
                 val returnFocus = if (item == section) Modifier.focusRequester(sectionsFocus) else Modifier
                 SettingsCategory(item, selected = item == section,
-                    modifier = returnFocus.focusProperties {
+                    modifier = returnFocus.onFocusChanged {
+                        if (it.isFocused && item != section) select(item)
+                    }.focusProperties {
+                        if (item == SettingsSection.entries.first()) up = settingsTabFocus
                         right = when (section) {
                             SettingsSection.Sources -> sourceContentFocus ?: contentFocus
                             else -> contentFocus
