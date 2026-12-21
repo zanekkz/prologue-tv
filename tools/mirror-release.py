@@ -48,7 +48,7 @@ def gitee(path, *, data=None, files=None, optional=False):
                 raise RuntimeError(f"Gitee {path}: HTTP {r.status_code}")
         except requests.RequestException:
             if data:
-                raise RuntimeError("Upload interrupted; rerun to reconcile") from None
+                raise ConnectionError("Gitee write interrupted") from None
         time.sleep(3 * (attempt + 1))
     raise RuntimeError(f"Gitee unavailable: {path}")
 
@@ -123,9 +123,21 @@ if mirror["tag_name"] != tag or mirror["prerelease"]:
     raise RuntimeError("Unexpected Gitee release")
 existing = {a["name"] for a in mirror.get("assets", [])}
 for name, blob in files.items():
-    if name not in existing:
-        gitee(f"{endpoint}/{int(mirror['id'])}/attach_files",
-              data={"access_token": token}, files={"file": (name, blob)})
+    for attempt in range(6):
+        if name in existing:
+            break
+        try:
+            print("Uploading", name, attempt + 1, flush=True)
+            gitee(f"{endpoint}/{int(mirror['id'])}/attach_files",
+                  data={"access_token": token}, files={"file": (name, blob)})
+            break
+        except ConnectionError:
+            # A broken response can still mean the server stored the attachment.
+            time.sleep(5 * (attempt + 1))
+            refreshed = gitee(endpoint + "/tags/" + tag)
+            if refreshed["id"] != mirror["id"]:
+                raise RuntimeError("Gitee release changed during upload")
+            existing = {a["name"] for a in refreshed.get("assets", [])}
     verify(f"https://gitee.com/{repo}/releases/download/{tag}/{name}", blob)
 latest()
 if previous != content:
