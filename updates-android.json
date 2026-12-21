@@ -1,22 +1,22 @@
 {
   "applicationId": "dev.prologue",
-  "versionCode": 21,
-  "versionName": "1.0.2",
-  "notes": "## PROLOGUE 1.0.2\n\n- **影视源首页** · 海报依次铺开，背景色随影片变化。左右切换时，首页会从影视源补充影片资料\n- **手机扫码输入** · 手机与电视连入同一局域网，即可扫码粘贴影视源链接或 TMDB 凭据\n- **更快开始观看** · 添加单站点影视源后直接启用，多站点配置可直接选择站点\n\n未配置 TMDB API Key 时，首页默认显示「影视源」。如需使用「TMDB 推荐」，请[自行申请 API Key](https://www.themoviedb.org/settings/api)。已手动选择的首页来源会保留\n\n---\n\n- **A new home for your library.** Browse a stack of posters with colors drawn from each film. PROLOGUE fills in missing details from your source as you browse.\n- **Enter links and keys from your phone.** Connect both devices to the same local network and scan the QR code to paste a source URL or TMDB credential.\n- **Fewer steps to start watching.** Single-site sources open automatically. For sources with multiple sites, choose one from the list.\n\nWithout a TMDB API key, Home defaults to your media source. For TMDB recommendations, [request your own API key](https://www.themoviedb.org/settings/api). PROLOGUE remembers your Home preference.\n",
+  "versionCode": 22,
+  "versionName": "1.0.4",
+  "notes": "在设置里按一下「上」，终于不会被送回首页了\n\n- 选中设置分类就能切换，少按几次确认键\n- 预览看入迷了？再按一次当前剧集，直接全屏接着看\n- 可调的文字字幕现在能固定在底部，也能跟随片源排版\n- 给老电视减了点负担，翻海报、连影视源时少做些无用功\n- GitHub 连不上时，更新会自动换到 Gitee\n",
   "apks": {
     "arm64-v8a": {
-      "versionName": "1.0.2-arm64-v8a",
-      "size": 3942125,
-      "sha256": "d1675b0db4d445a6fccb81b0907a293c741411995519b1eeaeabf8cdbeefba18",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.2/prologue-1.0.2-arm64-v8a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.2/prologue-1.0.2-arm64-v8a.apk"
+      "versionName": "1.0.4-arm64-v8a",
+      "size": 3955121,
+      "sha256": "4c23feca38788889e78abd69ea77520de15ad8053b69f4e6955dc68eebdabe3a",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-arm64-v8a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-arm64-v8a.apk"
     },
     "armeabi-v7a": {
-      "versionName": "1.0.2-armeabi-v7a",
-      "size": 3942129,
-      "sha256": "63cfe0821307ba2fea9ed7f9e15e5496ae031be6661978a70eb487ebd10dbe1e",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.2/prologue-1.0.2-armeabi-v7a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.2/prologue-1.0.2-armeabi-v7a.apk"
+      "versionName": "1.0.4-armeabi-v7a",
+      "size": 3955119,
+      "sha256": "aff1e52a5edf56b994497e2d81270c9acf2a529417153b2631e9a239e99769f4",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-armeabi-v7a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-armeabi-v7a.apk"
     }
   }
 }
