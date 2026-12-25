@@ -53,10 +53,10 @@ def gitee(path, *, data=None, optional=False):
     raise RuntimeError(f"Gitee unavailable: {path}")
 
 
-def verify(url, expected):
-    for attempt in range(5):
+def verify(url, expected, *, attempts=5, interval=None, timeout=100):
+    for attempt in range(attempts):
         try:
-            status, body = request_bytes(url, follow=True)
+            status, body = request_bytes(url, follow=True, timeout=timeout)
             if status == 200 and body == expected:
                 print("Verified", url, flush=True)
                 return
@@ -64,7 +64,8 @@ def verify(url, expected):
                   f"HTTP={status} bytes={len(body)}", flush=True)
         except ConnectionError as exc:
             print(f"Download verification attempt {attempt + 1}: {exc}", flush=True)
-        time.sleep(5 * (attempt + 1))
+        if attempt + 1 < attempts:
+            time.sleep(interval if interval is not None else 5 * (attempt + 1))
     raise RuntimeError(f"Anonymous download mismatch or unavailable: {url}")
 
 
@@ -118,7 +119,7 @@ if json.loads(previous)["versionCode"] >= manifest["versionCode"] and previous !
 
 # Wait for Gitee Pull to replicate the exact tag before creating a release.
 commit = gh(f"commits/{tag}")["sha"]
-for i in range(18):
+for i in range(36):
     tags = gitee(prefix + "/tags?per_page=100")
     if any(t["name"] == tag and t["commit"]["sha"] == commit for t in tags):
         break
@@ -173,4 +174,7 @@ if previous != content:
                   content=base64.b64encode(content).decode()))
 else:
     print("Manifest unchanged; no commit needed")
-verify(f"https://gitee.com/{repo}/raw/main/updates-android.json", content)
+# Gitee Pull and the public raw cache can lag behind a correct Git commit.
+# Wait for the actual URL televisions use rather than treating a slow propagation as failure.
+verify(f"https://gitee.com/{repo}/raw/main/updates-android.json", content,
+       attempts=25, interval=15, timeout=20)

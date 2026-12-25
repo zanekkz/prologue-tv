@@ -9,6 +9,11 @@ on:
         description: Existing release tag with both signed production APKs
         required: true
         type: string
+      try_cloud_mirror:
+        description: Manually attempt Gitee upload from the cloud (local Mac is the default)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -67,6 +72,7 @@ jobs:
       - name: Prepare mirror client
         run: python3 -m unittest discover -s tools/tests -v
       - name: Stage verified public release assets
+        if: github.event_name == 'workflow_dispatch' && inputs.try_cloud_mirror
         uses: actions/upload-artifact@v4
         with:
           name: verified-release-assets
@@ -78,9 +84,9 @@ jobs:
 
   mirror:
     needs: attach
-    if: github.ref == 'refs/heads/main' || github.event_name == 'release'
-    # Ubuntu-hosted uploads repeatedly stalled mid-body (curl 28, HTTP 100).
-    # Use the independently hosted macOS runner for Gitee transport.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.try_cloud_mirror
+    # Both hosted network paths stalled; routine uploads run on the local Mac.
+    # Retain explicit cloud-only diagnostics without breaking routine release runs.
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
