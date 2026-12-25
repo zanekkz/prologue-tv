@@ -45,3 +45,29 @@ def upload_attachment(api, repo, token, release_id, name, blob):
             raise ConnectionError(f"Gitee upload HTTP {status}")
         if not 200 <= status < 300:
             raise RuntimeError(f"Gitee upload rejected (HTTP {status})")
+
+
+def request_bytes(url, *, token=None, data=None, follow=False, timeout=100):
+    """Use OS-trusted TLS through curl; never put bearer credentials on argv."""
+    config = ""
+    if token:
+        if not re.fullmatch(r"[A-Za-z0-9._~-]+", token):
+            raise ValueError("Unexpected token format")
+        config = f'header = "Authorization: token {token}"\n'
+        if follow:
+            raise ValueError("Authenticated redirect is not allowed")
+    with tempfile.TemporaryDirectory(prefix="prologue-http-") as directory:
+        output = Path(directory) / "response"
+        args = ["curl", "--disable", "--config", "-", "--silent", "--show-error",
+                "--connect-timeout", "15", "--max-time", str(timeout),
+                "--output", str(output), "--write-out", "%{http_code}"]
+        if follow:
+            args += ["--location", "--proto-redir", "=https"]
+        if data is not None:
+            for key, value in data.items():
+                args += ["--data-urlencode", f"{key}={value}"]
+        proc = subprocess.run(args + [url], input=config, text=True, capture_output=True)
+        if proc.returncode:
+            raise ConnectionError(f"curl {proc.returncode}")
+        status = int(proc.stdout.strip())
+        return status, output.read_bytes() if output.exists() else b""

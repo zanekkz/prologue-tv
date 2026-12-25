@@ -57,9 +57,7 @@ jobs:
           fi
           echo "RELEASE_WORK=$work" >> "$GITHUB_ENV"
       - name: Prepare mirror client
-        run: |
-          python3 -c "import requests" || python3 -m pip install requests
-          python3 -m unittest discover -s tools/tests -v
+        run: python3 -m unittest discover -s tools/tests -v
       - name: Mirror latest stable release to Gitee
         if: github.ref == 'refs/heads/main' || github.event_name == 'release'
         env:

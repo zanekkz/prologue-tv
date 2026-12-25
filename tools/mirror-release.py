@@ -8,9 +8,7 @@ import re
 import subprocess
 import time
 
-import requests
-
-from gitee_upload import upload_attachment
+from gitee_upload import request_bytes, upload_attachment
 
 repo = "zanekkz/prologue-tv"
 api = "https://gitee.com/api/v5"
@@ -39,21 +37,18 @@ def latest():
 def gitee(path, *, data=None, optional=False):
     for attempt in range(4):
         try:
-            r = requests.request("POST" if data else "GET", api + path,
-                                 headers={"Authorization": "token " + token},
-                                 data=data, timeout=(10, 100), allow_redirects=False)
-            if optional and r.status_code == 404:
+            status, body = request_bytes(api + path, token=token, data=data)
+            if optional and status == 404:
                 return None
-            if 200 <= r.status_code < 300:
-                return r.json() if r.content else None
-            print(f"Gitee API {path}: HTTP {r.status_code}", flush=True)
-            if data or r.status_code < 500:
-                raise RuntimeError(f"Gitee {path}: HTTP {r.status_code}")
-        except requests.RequestException as exc:
-            # Do not log raw exception strings or headers that might contain credentials.
-            print(f"Gitee API {path}: {type(exc).__name__}", flush=True)
+            if 200 <= status < 300:
+                return json.loads(body) if body else None
+            print(f"Gitee API {path}: HTTP {status}", flush=True)
+            if data or status < 500:
+                raise RuntimeError(f"Gitee {path}: HTTP {status}")
+        except ConnectionError as exc:
+            print(f"Gitee API {path}: {exc}", flush=True)
             if data:
-                raise ConnectionError(f"Gitee write interrupted ({type(exc).__name__})") from None
+                raise ConnectionError(f"Gitee write interrupted ({exc})") from None
         time.sleep(3 * (attempt + 1))
     raise RuntimeError(f"Gitee unavailable: {path}")
 
@@ -61,14 +56,14 @@ def gitee(path, *, data=None, optional=False):
 def verify(url, expected):
     for attempt in range(5):
         try:
-            response = requests.get(url, timeout=(12, 100))
-            if response.status_code == 200 and response.content == expected:
+            status, body = request_bytes(url, follow=True)
+            if status == 200 and body == expected:
                 print("Verified", url, flush=True)
                 return
             print(f"Download verification attempt {attempt + 1}: "
-                  f"HTTP={response.status_code} bytes={len(response.content)}", flush=True)
-        except requests.RequestException as exc:
-            print(f"Download verification attempt {attempt + 1}: {type(exc).__name__}", flush=True)
+                  f"HTTP={status} bytes={len(body)}", flush=True)
+        except ConnectionError as exc:
+            print(f"Download verification attempt {attempt + 1}: {exc}", flush=True)
         time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"Anonymous download mismatch or unavailable: {url}")
 

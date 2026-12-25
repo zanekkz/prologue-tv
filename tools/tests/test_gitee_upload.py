@@ -10,7 +10,7 @@ import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from gitee_upload import upload_attachment
+from gitee_upload import request_bytes, upload_attachment
 
 
 class UploadTest(unittest.TestCase):
@@ -35,6 +35,12 @@ class UploadTest(unittest.TestCase):
                 self.send_response(test.status)
                 self.end_headers()
                 self.wfile.write(b"{}")
+
+            def do_GET(self):
+                test.captured.append((self.path, self.headers.get("Authorization")))
+                self.send_response(test.status)
+                self.end_headers()
+                self.wfile.write(b"fixture")
 
             def log_message(self, *args):
                 pass
@@ -76,6 +82,14 @@ class UploadTest(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     with self.assertRaisesRegex(ConnectionError, str(status)):
                         self.upload()
+
+    def test_authenticated_request_keeps_token_out_of_logs(self):
+        self.status = 200
+        status, body = request_bytes(self.api + "/user", token="fixture-token")
+        self.assertEqual((status, body), (200, b"fixture"))
+        self.assertEqual(self.captured, [("/api/v5/user", "token fixture-token")])
+        with self.assertRaises(ValueError):
+            request_bytes(self.api + "/user", token="fixture-token", follow=True)
 
     def test_unauthorized_is_not_retried(self):
         self.status = 401
