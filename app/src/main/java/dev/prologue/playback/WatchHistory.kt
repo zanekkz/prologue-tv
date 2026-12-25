@@ -17,6 +17,7 @@ internal data class WatchRecord(
     val position: Long = 0, val duration: Long = 0,
     val year: String = "", val category: String = "", val genre: String = "",
     val tmdbKey: String = "",
+    val finished: Boolean = false,
 ) {
     val key: String get() = "$source:$filmId"
     val groupKey: String get() = tmdbKey.takeIf(String::isNotBlank)?.let { "tmdb:$it" } ?: "source:$key"
@@ -26,7 +27,7 @@ internal data class WatchRecord(
     fun json() = JSONObject().put("source", source).put("id", filmId).put("title", title)
         .put("line", line).put("episodeId", episodeId).put("episode", episode)
         .put("position", position).put("duration", duration)
-        .put("year", year).put("category", category).put("genre", genre).put("tmdb", tmdbKey)
+        .put("year", year).put("category", category).put("genre", genre).put("tmdb", tmdbKey).put("finished", finished)
 }
 
 internal data class SourceSnapshot(
@@ -45,9 +46,14 @@ internal class WatchHistory(context: Context) {
     private val sources = File(context.filesDir, "watch-sources").apply { mkdirs() }
     private val covers = File(context.filesDir, "watch-covers").apply { mkdirs() }
     private var progress by mutableStateOf(read())
+    // Management must include completed records; only the home resume shelf excludes them.
     val records by androidx.compose.runtime.derivedStateOf {
-        progress.distinctBy(WatchRecord::groupKey).take(20)
+        progress.distinctBy(WatchRecord::groupKey)
     }
+    val continueRecords by androidx.compose.runtime.derivedStateOf {
+        records.filterNot { it.finished }.take(20)
+    }
+    val recordCount by androidx.compose.runtime.derivedStateOf { progress.size }
     var coverVersion by mutableStateOf(0)
         private set
     val currentSource get() = prefs.getString("current", null)
@@ -59,7 +65,7 @@ internal class WatchHistory(context: Context) {
             WatchRecord(item.getString("source"), item.getString("id"), item.getString("title"),
                 item.getString("line"), item.getString("episodeId"), item.getString("episode"),
                 item.getLong("position"), item.optLong("duration"),
-                item.optString("year"), item.optString("category"), item.optString("genre"), item.optString("tmdb"))
+                item.optString("year"), item.optString("category"), item.optString("genre"), item.optString("tmdb"), item.optBoolean("finished"))
         }
     }.getOrDefault(emptyList())
 
@@ -113,7 +119,7 @@ internal class WatchHistory(context: Context) {
 
     fun clearCurrentSource() { prefs.edit().remove("current").apply() }
 
-    fun episodeProgress(record: WatchRecord): WatchRecord? = progress.firstOrNull(record::sameEpisode)
+    fun episodeProgress(record: WatchRecord): WatchRecord? = progress.firstOrNull { !it.finished && it.sameEpisode(record) }
 
     fun save(record: WatchRecord): WatchRecord? {
         val previous = episodeProgress(record)
@@ -134,8 +140,15 @@ internal class WatchHistory(context: Context) {
         return next
     }
 
+    fun marks(source: String?, film: String?, line: String): Map<String, Float> =
+        progress.asSequence().filter { it.source == source && it.filmId == film && it.line == line }
+            .filter { it.finished || it.duration > 0 }.associate {
+                it.episodeId to if (it.finished) 1f else (it.position.toFloat() / it.duration).coerceIn(0f, .99f)
+            }
+
     fun complete(record: WatchRecord) {
-        replace(progress.filterNot(record::sameEpisode))
+        // Only a real end-of-stream marks an episode complete. Never seek to the end on replay.
+        replace((listOf(record.copy(finished = true)) + progress.filterNot(record::sameEpisode)).take(100))
     }
 
     fun remove(record: WatchRecord) {

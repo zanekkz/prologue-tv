@@ -103,7 +103,7 @@ private object PanelStyle {
     val Divider = Color.White.copy(alpha = .14f)
 }
 
-internal enum class PlayerSetting(val title: String, val entries: List<String> = emptyList()) {
+internal enum class PlayerSetting(val title: String, val optionLabels: List<String> = emptyList()) {
     Size("字幕字号", listOf("小", "标准", "大")),
     Color("字幕颜色", listOf("白", "柔黄", "浅蓝")),
     Background("字幕背景", listOf("关闭", "开启")),
@@ -127,7 +127,7 @@ internal enum class PlayerSetting(val title: String, val entries: List<String> =
     }
 
     fun value(style: SubtitleStyle): String =
-        if (this == Offset) delayLabel(style.offsetMs) else entries[index(style)]
+        if (this == Offset) delayLabel(style.offsetMs) else optionLabels[index(style)]
 }
 
 private fun delayLabel(value: Int): String = "${if (value > 0) "+" else ""}$value ms"
@@ -381,7 +381,7 @@ private fun SubtitleValuePicker(
                 }
         } else {
             val selected = setting.index(style)
-            setting.entries.forEachIndexed { index, label ->
+            setting.optionLabels.forEachIndexed { index, label ->
                 PanelRow(label, Modifier.pageFocus(index == selected), current = index == selected) {
                     apply(setting.update(style, index))
                 }

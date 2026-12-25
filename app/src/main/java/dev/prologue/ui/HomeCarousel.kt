@@ -118,8 +118,8 @@ internal fun rememberHomeSlide(films: List<Film>, tmdb: TmdbArtwork, visible: Bo
         }
         requestedSlot = null
         if (candidates.size < 2) return@LaunchedEffect
-        androidx.compose.runtime.snapshotFlow { backgroundAllowed.value }.first { it }
         while (true) {
+            androidx.compose.runtime.snapshotFlow { backgroundAllowed.value }.first { it }
             val started = SystemClock.elapsedRealtime()
             val next = prepare(nextIndex)
             if (BuildConfig.DEBUG) Log.d("PrologueHero", "prepared id=${next.film.id} art=${next.image?.origin}")

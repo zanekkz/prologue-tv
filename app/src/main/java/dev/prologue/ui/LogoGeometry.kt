@@ -19,7 +19,7 @@ internal fun trimLogoPadding(bitmap: Bitmap): Bitmap? {
     for (y in 0 until height) {
         bitmap.getPixels(row, 0, width, 0, y, width, 1)
         for (x in row.indices) {
-            if (row[x] ushr 24 == 0) continue
+            if ((row[x] ushr 24) < 8) continue
             left = minOf(left, x)
             right = maxOf(right, x + 1)
             top = minOf(top, y)

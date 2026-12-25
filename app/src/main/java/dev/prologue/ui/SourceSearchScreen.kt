@@ -667,7 +667,7 @@ private fun SearchTags(
 private fun SearchResultPoster(film: Film, state: SourceSearchState, tmdb: TmdbArtwork) {
     val size = 320
     val cached = ArtworkCache.memory(film.poster, size)?.takeIf { it.height > it.width }
-    val rapid = LocalRapidNavigation.current
+    val rapid = LocalRapidNavigation.current.value
     val artwork by key(film, tmdb.credentialRevision) {
         produceState<PosterArtwork>(cached?.let { PosterArtwork.Image(it) } ?: PosterArtwork.Loading, rapid) {
             if (rapid || value is PosterArtwork.Image) return@produceState

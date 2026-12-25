@@ -289,7 +289,8 @@ internal fun SettingsGroup(title: String) {
 @Composable
 internal fun SourceSettingsHome(
     station: String?, connection: String?, busy: Boolean, canChange: Boolean,
-    addedCount: Int, automatic: Boolean, importing: Boolean,
+    addedCount: Int, automatic: Boolean, progress: String?,
+    cancel: (() -> Unit)?, failed: Pair<String, () -> Unit>?,
     changeFocus: FocusRequester, addFocus: FocusRequester, manageFocus: FocusRequester,
     change: () -> Unit, retry: () -> Unit, add: () -> Unit, manage: () -> Unit, toggle: () -> Unit,
 ) {
@@ -310,7 +311,7 @@ internal fun SourceSettingsHome(
                 else -> PrologueTokens.TextSecondary
             })
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(PrologueTokens.Space12)) {
+        if (progress == null && (station != null || canChange)) Row(horizontalArrangement = Arrangement.spacedBy(PrologueTokens.Space12)) {
             MistButton(change, Modifier.focusRequester(changeFocus).focusProperties {
                 if (sidebar != null) left = sidebar
             }, enabled = canChange && !busy,
@@ -321,13 +322,31 @@ internal fun SourceSettingsHome(
         }
     }
     SettingsGroup("管理影视源")
-    Row(horizontalArrangement = Arrangement.spacedBy(PrologueTokens.Space12)) {
-        SettingsAction("添加影视源", Modifier.weight(1f).focusRequester(addFocus), enabled = !busy, destination = true, onClick = add)
-        SettingsAction("已添加的影视源", Modifier.weight(1f).focusRequester(manageFocus),
-            detail = "${addedCount} 个", enabled = !busy, destination = true,
-            returnLeftToCategory = false, onClick = manage)
+    if (progress != null) {
+        val cancelFocus = remember { FocusRequester() }
+        LaunchedEffect(cancel != null) {
+            if (cancel != null) cancelFocus.requestFocus()
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .background(PrologueTokens.Surface, PrologueTokens.PanelShape)
+            .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PrologueTokens.Space12)) {
+            DetailSpinner(18)
+            Text("$progress…", Modifier.weight(1f), color = PrologueTokens.TextPrimary)
+            if (cancel != null) MistButton(cancel, Modifier.focusRequester(cancelFocus),
+                role = MistRole.Secondary) { Text("取消") }
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(PrologueTokens.Space12)) {
+            SettingsAction("添加影视源", Modifier.weight(1f).focusRequester(addFocus), enabled = !busy, destination = true, onClick = add)
+            SettingsAction("已添加的影视源", Modifier.weight(1f).focusRequester(manageFocus),
+                detail = "${addedCount} 个", enabled = !busy, destination = true,
+                returnLeftToCategory = false, onClick = manage)
+        }
+        if (failed != null && !busy) {
+            SettingsAction("重试", detail = failed.first, onClick = failed.second)
+        }
     }
-    if (importing) SettingsNote("正在检查链接…")
     SettingsGroup("自动更新")
     SettingsAction("自动更新影视源", checked = automatic, onClick = toggle)
     SettingsNote("自动检查已添加影视源的更新，尽量保持正常使用。")

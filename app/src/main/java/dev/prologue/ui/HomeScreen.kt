@@ -1,6 +1,8 @@
 package dev.prologue.ui
 
 import android.graphics.BitmapFactory
+import dev.prologue.displayRating
+import dev.prologue.upcoming
 import dev.prologue.playback.WatchHistory
 import dev.prologue.playback.WatchRecord
 import kotlinx.coroutines.Dispatchers
@@ -304,7 +306,7 @@ internal fun HomeScreen(
     configure: () -> Unit,
     retry: () -> Unit,
 ) {
-    val records = history.records
+    val records = history.continueRecords
     val historyState = rememberLazyListState()
     val context = androidx.compose.ui.platform.LocalContext.current
     var removing by remember { mutableStateOf<WatchRecord?>(null) }
@@ -358,6 +360,7 @@ internal fun HomeScreen(
             ) {
                 Text(
                     when {
+                        loading && site == "TMDB" -> "正在加载 TMDB 推荐"
                         loading -> "正在加载影片"
                         error -> "暂时无法加载影片"
                         site == null -> "选择影视源"
@@ -366,7 +369,7 @@ internal fun HomeScreen(
                     color = if (error) PrologueTokens.Error else PrologueTokens.TextPrimary,
                     fontSize = PrologueTokens.PageTitle,
                 )
-                if (!loading) HomeButton(
+                if (loading) DetailSpinner(24) else HomeButton(
                     label = if (error && site != null) "重试" else "打开设置",
                     modifier = Modifier.pageFocus(restoreEntry, homeContentFocus, focusRestored)
                         .focusProperties {
@@ -498,7 +501,7 @@ private fun HomePosterRow(
                         if (index == 0) left = FocusRequester.Cancel
                         if (index == row.films.lastIndex) right = FocusRequester.Cancel
                     },
-                rating = work?.film?.rating, image = work?.poster, homeStyle = true, loadPoster = load,
+                rating = work?.displayRating(), image = work?.poster, homeStyle = true, loadPoster = load,
                 bottomFocusInset = if (lastRow) PrologueTokens.Space48 else 0.dp,
                 onClick = { open(film, work, focusBase + index, row.key) },
             )
@@ -529,7 +532,11 @@ internal fun HomeHero(
         if (actionsFocused) heroBounds.bringIntoView()
     }
     Box(modifier.bringIntoViewRequester(heroBounds)) {
-        val actionLabel = if (slide.work == null) "播放影片" else "查找片源"
+        val actionLabel = when {
+            slide.work != null -> "查找片源"
+            slide.film.category.contains("剧") -> "播放剧集"
+            else -> "播放影片"
+        }
         val bottomSpace = 42.dp
         Column(Modifier.align(Alignment.BottomStart)
             .padding(start = PrologueTokens.Space40, top = PrologueTokens.Space16, bottom = bottomSpace)
@@ -541,7 +548,7 @@ internal fun HomeHero(
                         if (bitmap != null) {
                             Column(Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                LogoArtwork(bitmap, null, maxHeight = 112.dp, home = true)
+                                LogoArtwork(bitmap, null, maxHeight = 128.dp, home = true)
                                 Text(title, color = PrologueTokens.TextSecondary, fontSize = PrologueTokens.Metadata,
                                     lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -550,12 +557,15 @@ internal fun HomeHero(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    val metadata = listOf(film.year, film.genre.ifBlank { film.category }, film.rating.takeIf { it.isNotBlank() }?.let { "评分 $it" }.orEmpty())
+                    val metadata = listOf(film.year, film.genre.ifBlank { film.category })
                         .filter { it.isNotBlank() }.joinToString("  ·  ")
                     val density = LocalDensity.current
-                    Text(metadata, Modifier.homeFlightLayer(departure, end = .44f).height(with(density) { (PrologueTokens.Metadata * 1.35f).toDp() }),
-                        color = PrologueTokens.TextSecondary, fontSize = PrologueTokens.Metadata,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.homeFlightLayer(departure, end = .44f).height(with(density) { (PrologueTokens.Metadata * 1.35f).toDp() }),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        slide.work?.takeIf { it.film.id == film.id }?.displayRating()?.let { TmdbScore(it) }
+                        Text(metadata, color = PrologueTokens.TextSecondary, fontSize = PrologueTokens.Metadata,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Spacer(Modifier.height(6.dp))
                     val lineHeight = 21.sp
                     Text(film.summary, Modifier.homeFlightLayer(departure, end = .44f).widthIn(max = 410.dp).height(with(density) { (lineHeight * 2).toDp() }),
@@ -610,7 +620,7 @@ private fun ContinueCard(
     record: WatchRecord, title: String, history: WatchHistory, modifier: Modifier,
     onLongClick: () -> Unit, onClick: () -> Unit,
 ) {
-    val cover = history.cover(record)
+    val cover = remember(history, record.key, record.line, record.episodeId) { history.cover(record) }
     val version = history.coverVersion
     val frame by produceState<android.graphics.Bitmap?>(null, cover, version) {
         value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(cover.path) }
@@ -658,8 +668,19 @@ private fun ContinueCard(
             }
         }
         HomeCardTitle(title, focused)
-        if (record.episode.isNotBlank() && record.episode != title) {
-            Text(record.episode, Modifier.padding(top = 3.dp), color = PrologueTokens.TextSecondary,
+        val subtitle = remember(record, title) {
+            val remaining = (record.duration - record.position).coerceAtLeast(0)
+            val time = when {
+                record.duration <= 0 -> null
+                remaining == 0L -> "已看完"
+                remaining < 60_000 -> "还剩不到 1 分钟"
+                else -> "还剩 ${(remaining + 59_999) / 60_000} 分钟"
+            }
+            listOfNotNull(record.episode.takeIf { it.isNotBlank() && it != title && it != record.title }, time)
+                .joinToString(" · ")
+        }
+        if (subtitle.isNotEmpty()) {
+            Text(subtitle, Modifier.padding(top = 3.dp), color = PrologueTokens.TextSecondary,
                 fontSize = PrologueTokens.Metadata, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -707,7 +728,12 @@ private fun Modifier.keepHomeCardVisible(focused: Boolean, bottomInset: Dp = 0.d
 private fun HeroTitle(title: String) {
     val display = remember(title) { title.replace(Regex("\\s+"), " ").trim() }
     val length = remember(display) { display.length + display.count { it.code > 0x7f } }
-    val size = if (length <= 24) PrologueTokens.HeroTitle else PrologueTokens.HeroTitleCompact
+    val size = when {
+        length <= 12 -> 54.sp
+        length <= 18 -> 46.sp
+        length <= 24 -> PrologueTokens.HeroTitle
+        else -> PrologueTokens.HeroTitleCompact
+    }
     Text(
         display, color = PrologueTokens.TextPrimary, fontSize = size, lineHeight = size * 1.1f,
         fontWeight = FontWeight.SemiBold,
@@ -782,8 +808,10 @@ internal fun Poster(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = if (homeStyle) PrologueTokens.Poster.HomeShape else PrologueTokens.CardShape
+    val navigation = LocalRapidNavigation.current
+    val fastFocus = remember(focused) { navigation.value }
     val focusAmount = animateFloatAsState(
-        if (focused) 1f else 0f, if (LocalRapidNavigation.current) androidx.compose.animation.core.snap() else TvMotion.focus(focused), label = "poster focus",
+        if (focused) 1f else 0f, if (fastFocus) androidx.compose.animation.core.snap() else TvMotion.focus(focused), label = "poster focus",
     )
     val imageFrame: @Composable (Modifier) -> Unit = { frame ->
         Box(frame.clip(shape)) {
@@ -798,6 +826,14 @@ internal fun Poster(
             } else {
                 Artwork(film.poster, posterDecodeSize(width), Modifier.matchParentSize(), preferred = image, home = true, portraitOnly = portraitOnly,
                     allowLoad = loadPoster && (!homeStyle || LocalHomeArtworkRequests.current))
+            }
+            val today = LocalPosterDate.current
+            if (!homeStyle && remember(film.year, film.premiere, today) { film.upcoming(today) }) {
+                Text(if (film.category.contains("剧")) "即将开播" else "即将上映",
+                    Modifier.align(Alignment.TopStart).padding(6.dp)
+                        .background(PrologueTokens.BackgroundDeep.copy(alpha = .88f), PrologueTokens.ControlShape)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    color = PrologueTokens.TextPrimary, fontSize = PrologueTokens.Caption)
             }
             CardFocusRim(Modifier.matchParentSize(), focusAmount, shape)
         }
@@ -844,11 +880,13 @@ internal fun Poster(
         HomeCardTitle(film.title, focused)
         val year = film.year.trim().take(4).takeIf { it.length == 4 && it.all(Char::isDigit) && it != "0000" }
         val score = rating?.takeIf { it.toDoubleOrNull()?.let { value -> value > 0 && value <= 10 } == true }
-        val metadata = listOfNotNull(year, score?.let { "评分 $it" }).joinToString("  ·  ")
-        if (showMetadata && metadata.isNotEmpty()) Text(
-            metadata, Modifier.padding(top = if (homeStyle) PrologueTokens.Space4 else 6.dp), color = PrologueTokens.TextSecondary,
-            fontSize = PrologueTokens.Caption, maxLines = 1,
-        )
+        if (showMetadata && (year != null || score != null)) {
+            Row(Modifier.padding(top = if (homeStyle) PrologueTokens.Space4 else 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (year != null) Text(year, color = PrologueTokens.TextSecondary, fontSize = PrologueTokens.Caption)
+                if (score != null) TmdbScore(score, compact = true)
+            }
+        }
         supporting?.invoke()
     }
 }
@@ -867,12 +905,26 @@ internal fun HomeExitHint(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun TvNotice(message: String, modifier: Modifier = Modifier) {
-    Box(modifier
+internal fun TvNotice(message: String, modifier: Modifier = Modifier, loading: Boolean = false) {
+    Row(modifier
         .background(PrologueTokens.BackgroundDeep.copy(alpha = .94f), PrologueTokens.ControlShape)
         .semantics { liveRegion = LiveRegionMode.Polite }
-        .padding(horizontal = 20.dp, vertical = 12.dp)) {
+        .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (loading) DetailSpinner(16)
         Text(message, color = PrologueTokens.TextPrimary,
             fontSize = PrologueTokens.Body, fontWeight = FontWeight.Medium)
     }
 }
+
+@Composable
+internal fun TmdbScore(score: String, compact: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Image(androidx.compose.ui.res.painterResource(dev.prologue.R.drawable.tmdb_attribution), "TMDB",
+            Modifier.width(if (compact) 44.dp else 68.dp).aspectRatio(273f / 36f))
+        Text(score, color = PrologueTokens.TextPrimary, fontWeight = FontWeight.Medium,
+            fontSize = if (compact) PrologueTokens.Caption else PrologueTokens.Metadata, maxLines = 1)
+    }
+}
+
+internal val LocalPosterDate = staticCompositionLocalOf { dev.prologue.homeDates().today }

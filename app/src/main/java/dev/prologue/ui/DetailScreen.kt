@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -76,6 +77,9 @@ internal fun DetailScreen(
     detail: FilmDetail,
     artwork: TmdbArtworkSet?,
     metadataFilm: Film? = null,
+    tmdbScore: String? = null,
+    voteCount: Int = 0,
+    episodeMarks: Map<String, Float> = emptyMap(),
     sourceSeason: Int? = null,
     episodeSeason: Int? = null,
     stationNames: List<String> = emptyList(),
@@ -168,8 +172,7 @@ internal fun DetailScreen(
         else -> null
     }
     val metadata = if (metadataFilm != null) {
-        listOf(metadataFilm.year, metadataFilm.category, metadataFilm.genre.takeUnless { it == metadataFilm.category }.orEmpty(),
-            metadataFilm.rating.takeIf { it.isNotBlank() }?.let { "评分 $it" }.orEmpty())
+        listOf(metadataFilm.year, metadataFilm.category, metadataFilm.genre.takeUnless { it == metadataFilm.category }.orEmpty())
     } else listOf(detail.year, detail.genre)
     val duration = archive?.facts.orEmpty().firstOrNull { it.first == "片长" || it.first == "单集片长" || it.first == "季数" }?.let { (label, value) -> if (label == "季数") "$value 季" else value }
     val metadataText = (metadata + duration.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString("  ·  ")
@@ -225,11 +228,16 @@ internal fun DetailScreen(
                         }
                     }
                 }
-                if (metadataText.isNotEmpty()) {
-                    Text(
-                        metadataText, Modifier.padding(top = 10.dp).heroDetailLayer(heroProgress, .28f, .83f), color = quiet, fontSize = if (visual != null) 15.sp else PrologueTokens.Body,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                if (metadataText.isNotEmpty() || tmdbScore != null) {
+                    Row(Modifier.padding(top = 10.dp).heroDetailLayer(heroProgress, .28f, .83f),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (tmdbScore != null) {
+                            TmdbScore(tmdbScore)
+                            if (voteCount > 0) Text("${voteCount} 人评分", color = quiet, fontSize = PrologueTokens.Caption)
+                        }
+                        Text(metadataText, color = quiet, fontSize = if (visual != null) 15.sp else PrologueTokens.Body,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 if (summary.isNotBlank()) Text(summary, Modifier.padding(top = 12.dp).heroDetailLayer(heroProgress, .28f, .83f),
                     color = if (visual != null) quiet else ink.copy(alpha = .83f),
@@ -238,7 +246,13 @@ internal fun DetailScreen(
                 Row(Modifier.padding(top = 17.dp).heroDetailLayer(heroProgress, .44f, 1f).heightIn(min = PrologueTokens.DetailControl.Height), horizontalArrangement = Arrangement.spacedBy(if (visual != null) 12.dp else 8.dp)) {
                     if (playable) {
                         DetailControl(
-                            label = "全屏播放",
+                            label = when {
+                                hasFrame || playing -> "全屏播放"
+                                previewLoading -> "正在连接"
+                                episodes.getOrNull(episodeIndex)?.id?.let { episodeMarks[it] }?.let { it > 0f && it < 1f } == true -> "继续播放"
+                                episodes.size > 1 -> "播放本集"
+                                else -> "播放影片"
+                            },
                             modifier = Modifier.pageFocus(!entryFocused && !preferPreviewFocus, requester = playFocus, onRestored = onEntryFocused)
                                 .focusProperties { right = detailsFocus },
                             primary = true,
@@ -478,6 +492,7 @@ internal fun DetailScreen(
                 itemsIndexed(episodes) { index, episode ->
                     DetailControl(
                         label = episode.title,
+                        watched = episodeMarks[episode.id] ?: 0f,
                         modifier = gridFocus.item(Modifier.fillMaxWidth().focusProperties {
                             if (episodes.size > 40 && index % columns == 0) left = quickFocus
                         }, index, index == episodeTarget) {
@@ -582,6 +597,7 @@ internal fun DetailControl(
     secondary: Boolean = false,
     enabled: Boolean = true,
     choice: Boolean = false,
+    watched: Float = 0f,
 ) {
     if (BuildConfig.DEBUG) LocalDetailVisualReview.current?.let { visual ->
         ReviewDetailControl(visual, label, modifier, current, playing, primary, secondary, enabled, onClick)
@@ -589,7 +605,16 @@ internal fun DetailControl(
     }
     MistButton(
         onClick = onClick,
-        modifier = modifier.semantics { if (current) selected = true },
+        modifier = modifier.semantics { if (current) selected = true }.then(
+            if (watched <= 0f || watched >= 1f) Modifier else Modifier.drawWithContent {
+                drawContent()
+                val inset = 10.dp.toPx()
+                val y = size.height - 2.dp.toPx()
+                drawLine(PrologueTokens.Success, androidx.compose.ui.geometry.Offset(inset, y),
+                    androidx.compose.ui.geometry.Offset(inset + (size.width - inset * 2).coerceAtLeast(0f) * watched, y),
+                    strokeWidth = 2.dp.toPx())
+            }
+        ),
         enabled = enabled,
         role = when {
             primary -> MistRole.Primary
@@ -606,8 +631,8 @@ internal fun DetailControl(
         if (playing) {
             Icon(painterResource(R.drawable.ic_player_pause), null, Modifier.size(PrologueTokens.AuxiliaryIcon))
             Spacer(Modifier.width(7.dp))
-        } else if (current) {
-            Icon(painterResource(R.drawable.ic_panel_check), null, Modifier.size(PrologueTokens.AuxiliaryIcon))
+        } else if (current || watched >= 1f) {
+            Icon(painterResource(R.drawable.ic_panel_check), if (watched >= 1f) "已看完" else "已选中", Modifier.size(PrologueTokens.AuxiliaryIcon))
             Spacer(Modifier.width(7.dp))
         }
         Text(label, fontSize = PrologueTokens.ButtonText, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)

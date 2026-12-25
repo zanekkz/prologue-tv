@@ -88,3 +88,14 @@ internal fun curateHome(input: HomeRecommendations, dates: HomeDates, weekly: Li
     val trending = featured + row(input.trending, mixedKinds = true, limit = 24 - featured.size)
     return HomeRecommendations(trending, recent, rated, tv)
 }
+
+// Source update timestamps are not release dates. Only trust an unambiguous date/year.
+internal fun dev.prologue.model.Film.upcoming(today: String): Boolean {
+    val date = premiere.orEmpty()
+    if (dayMillis(date) != null) return date > today
+    return year.length == 4 && (year.toIntOrNull() ?: 0) in (today.take(4).toInt() + 1)..2100
+}
+
+internal fun TmdbWork.displayRating(): String? = film.rating.takeIf {
+    votes > 0 && it.toDoubleOrNull()?.let { number -> number > 0 && number <= 10 } == true
+}

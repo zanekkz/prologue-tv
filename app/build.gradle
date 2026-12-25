@@ -45,7 +45,7 @@ android {
  }
  namespace 'dev.prologue'
  compileSdk 34
- defaultConfig { applicationId 'dev.prologue'; minSdk 21; targetSdk 34; versionCode 22; versionName '1.0.4'
+ defaultConfig { applicationId 'dev.prologue'; minSdk 21; targetSdk 34; versionCode 23; versionName '1.0.6'
   resValue 'string', 'managed_source_directory', directoryUrl
   ['primary', 'mirror'].each { source ->
    def url = providers.gradleProperty("prologueUpdate" + source.capitalize()).getOrElse(source == 'primary' ? publishedUpdateManifest : 'https://gitee.com/zanekkz/prologue-tv/raw/main/updates-android.json')
@@ -89,7 +89,10 @@ android {
  buildFeatures { compose true }
  composeOptions { kotlinCompilerExtensionVersion '1.5.15' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
- kotlinOptions { jvmTarget = '1.8' }
+ kotlinOptions {
+  jvmTarget = '1.8'
+  freeCompilerArgs += ['-P', 'plugin:androidx.compose.compiler.plugins.kotlin:strongSkipping=true']
+ }
 }
 android.applicationVariants.all { variant ->
  variant.outputs.each { output ->
