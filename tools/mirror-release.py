@@ -10,6 +10,8 @@ import time
 
 import requests
 
+from gitee_upload import upload_attachment
+
 repo = "zanekkz/prologue-tv"
 api = "https://gitee.com/api/v5"
 tag = os.environ["TAG"]
@@ -34,21 +36,24 @@ def latest():
     return release
 
 
-def gitee(path, *, data=None, files=None, optional=False):
+def gitee(path, *, data=None, optional=False):
     for attempt in range(4):
         try:
             r = requests.request("POST" if data else "GET", api + path,
                                  headers={"Authorization": "token " + token},
-                                 data=data, files=files, timeout=(10, 100), allow_redirects=False)
+                                 data=data, timeout=(10, 100), allow_redirects=False)
             if optional and r.status_code == 404:
                 return None
             if 200 <= r.status_code < 300:
-                return r.json() if r.content and not files else None
+                return r.json() if r.content else None
+            print(f"Gitee API {path}: HTTP {r.status_code}", flush=True)
             if data or r.status_code < 500:
                 raise RuntimeError(f"Gitee {path}: HTTP {r.status_code}")
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            # Do not log raw exception strings or headers that might contain credentials.
+            print(f"Gitee API {path}: {type(exc).__name__}", flush=True)
             if data:
-                raise ConnectionError("Gitee write interrupted") from None
+                raise ConnectionError(f"Gitee write interrupted ({type(exc).__name__})") from None
         time.sleep(3 * (attempt + 1))
     raise RuntimeError(f"Gitee unavailable: {path}")
 
@@ -60,8 +65,10 @@ def verify(url, expected):
             if response.status_code == 200 and response.content == expected:
                 print("Verified", url, flush=True)
                 return
-        except requests.RequestException:
-            pass
+            print(f"Download verification attempt {attempt + 1}: "
+                  f"HTTP={response.status_code} bytes={len(response.content)}", flush=True)
+        except requests.RequestException as exc:
+            print(f"Download verification attempt {attempt + 1}: {type(exc).__name__}", flush=True)
         time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"Anonymous download mismatch or unavailable: {url}")
 
@@ -84,10 +91,17 @@ for name in [f"PROLOGUE-{version}-licenses.zip", f"PROLOGUE-{version}-source.zip
     if name in names:
         files[name] = subprocess.check_output(["gh", "release", "download", tag,
             "--repo", repo, "--pattern", name, "--output", "-"])
+checksummed = set()
 for line in files.get("SHA256SUMS.txt", b"").decode().splitlines():
     digest, name = line.split()
-    if name not in files or hashlib.sha256(files[name]).hexdigest() != digest:
-        raise RuntimeError("Invalid release checksums")
+    name = name.removeprefix("./")
+    if name not in files or name in checksummed or hashlib.sha256(files[name]).hexdigest() != digest:
+        raise RuntimeError(f"Invalid release checksums for {name}")
+    checksummed.add(name)
+if "SHA256SUMS.txt" in files and not all(
+    f"prologue-{version}-{abi}.apk" in checksummed for abi in manifest["apks"]
+):
+    raise RuntimeError("Release checksums missing APK")
 published = json.loads(subprocess.check_output(["gh", "release", "download", tag,
     "--repo", repo, "--pattern", "updates.json", "--output", "-"]))
 for key in ("applicationId", "versionName", "versionCode"):
@@ -121,24 +135,41 @@ if not mirror:
         name=release["name"] or tag, body=release["body"], prerelease="false"))
 if mirror["tag_name"] != tag or mirror["prerelease"]:
     raise RuntimeError("Unexpected Gitee release")
-existing = {a["name"] for a in mirror.get("assets", [])}
+release_id = int(mirror["id"])
+attachment_endpoint = f"{endpoint}/{release_id}/attach_files"
+
+
+def uploaded_names():
+    return {a["name"] for a in gitee(attachment_endpoint)}
+
+
+existing = uploaded_names()
 for name, blob in files.items():
-    for attempt in range(6):
+    for attempt in range(3):
         if name in existing:
             break
+        print("Uploading", name, attempt + 1, flush=True)
         try:
-            print("Uploading", name, attempt + 1, flush=True)
-            gitee(f"{endpoint}/{int(mirror['id'])}/attach_files",
-                  data={"access_token": token}, files={"file": (name, blob)})
-            break
-        except ConnectionError:
-            # A broken response can still mean the server stored the attachment.
+            upload_attachment(api, repo, token, release_id, name, blob)
+        except ConnectionError as exc:
+            # A lost response can still mean the server stored the attachment.
+            print(str(exc), flush=True)
             time.sleep(5 * (attempt + 1))
-            refreshed = gitee(endpoint + "/tags/" + tag)
-            if refreshed["id"] != mirror["id"]:
-                raise RuntimeError("Gitee release changed during upload")
-            existing = {a["name"] for a in refreshed.get("assets", [])}
+        else:
+            # A 2xx response acknowledges the upload; do not POST twice
+            # while the public download propagates.
+            break
+        refreshed = gitee(endpoint + "/tags/" + tag)
+        if refreshed["id"] != mirror["id"]:
+            raise RuntimeError("Gitee release changed during upload")
+        existing = uploaded_names()
+    else:
+        if name not in existing:
+            raise RuntimeError(f"Gitee upload exhausted three transport attempts: {name}")
+    # Check the actual binary independently; never advance the manifest if
+    # there is no usable attachment, even when an API request returned 2xx.
     verify(f"https://gitee.com/{repo}/releases/download/{tag}/{name}", blob)
+
 latest()
 if previous != content:
     gh(path, dict(branch="main", sha=old["sha"], message=f"Mirror Android updates for {tag}",
