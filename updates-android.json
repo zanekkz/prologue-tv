@@ -1,22 +1,22 @@
 {
   "applicationId": "dev.prologue",
-  "versionCode": 22,
-  "versionName": "1.0.4",
-  "notes": "在设置里按一下「上」，终于不会被送回首页了\n\n- 选中设置分类就能切换，少按几次确认键\n- 预览看入迷了？再按一次当前剧集，直接全屏接着看\n- 可调的文字字幕现在能固定在底部，也能跟随片源排版\n- 给老电视减了点负担，翻海报、连影视源时少做些无用功\n- GitHub 连不上时，更新会自动换到 Gitee\n",
+  "versionCode": 23,
+  "versionName": "1.0.6",
+  "notes": "1. 优化了首页的推荐逻辑和图片加载速度\n2. 增加了未上映的影片标记\n3. TMDB 评分增加了logo，看起来更精致一点\n4. 修复一些异常和闪退问题\n",
   "apks": {
     "arm64-v8a": {
-      "versionName": "1.0.4-arm64-v8a",
-      "size": 3955121,
-      "sha256": "4c23feca38788889e78abd69ea77520de15ad8053b69f4e6955dc68eebdabe3a",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-arm64-v8a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-arm64-v8a.apk"
+      "versionName": "1.0.6-arm64-v8a",
+      "size": 3999104,
+      "sha256": "1911a779ed84cf9a67a01745c3bb411c79822a223296b953e18250a4a03e05cd",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-arm64-v8a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-arm64-v8a.apk"
     },
     "armeabi-v7a": {
-      "versionName": "1.0.4-armeabi-v7a",
-      "size": 3955119,
-      "sha256": "aff1e52a5edf56b994497e2d81270c9acf2a529417153b2631e9a239e99769f4",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-armeabi-v7a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.4/prologue-1.0.4-armeabi-v7a.apk"
+      "versionName": "1.0.6-armeabi-v7a",
+      "size": 3999098,
+      "sha256": "a02531875941ef3b7207a16d68cb876339728a99d72f98fd4062e1d51ebbbbd3",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-armeabi-v7a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-armeabi-v7a.apk"
     }
   }
 }
