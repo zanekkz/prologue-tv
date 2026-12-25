@@ -81,6 +81,8 @@ files = {}
 for abi, item in manifest["apks"].items():
     name = f"prologue-{version}-{abi}.apk"
     files[name] = (work / name).read_bytes()
+    if len(files[name]) != item["size"] or hashlib.sha256(files[name]).hexdigest() != item["sha256"]:
+        raise RuntimeError(f"Verified release artifact changed: {name}")
     item["gitee"] = f"https://gitee.com/{repo}/releases/download/{tag}/{name}"
 for name in [f"PROLOGUE-{version}-licenses.zip", f"PROLOGUE-{version}-source.zip", "SHA256SUMS.txt"]:
     if name in names:
