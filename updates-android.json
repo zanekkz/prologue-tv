@@ -1,22 +1,22 @@
 {
   "applicationId": "dev.prologue",
-  "versionCode": 23,
-  "versionName": "1.0.6",
-  "notes": "1. 优化了首页的推荐逻辑和图片加载速度\n2. 增加了未上映的影片标记\n3. TMDB 评分增加了logo，看起来更精致一点\n4. 修复一些异常和闪退问题\n",
+  "versionCode": 24,
+  "versionName": "1.0.8",
+  "notes": "1. 新增内置片源，安装后不用再自己找源\n2. 内置 TMDB 服务，影视海报和简介开箱即用\n3. 重新调整了界面字号、排版和遥控操作\n4. 优化搜索、选集、页面切换及播放体验\n5. 修复了一些影响使用的小毛病\n",
   "apks": {
     "arm64-v8a": {
-      "versionName": "1.0.6-arm64-v8a",
-      "size": 3999104,
-      "sha256": "1911a779ed84cf9a67a01745c3bb411c79822a223296b953e18250a4a03e05cd",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-arm64-v8a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-arm64-v8a.apk"
+      "versionName": "1.0.8-arm64-v8a",
+      "size": 4008430,
+      "sha256": "8d0d7229e984ddb587472e3c73fb54b4cb54e80bec617f369730c801fe4fbf1c",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.8/prologue-1.0.8-arm64-v8a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.8/prologue-1.0.8-arm64-v8a.apk"
     },
     "armeabi-v7a": {
-      "versionName": "1.0.6-armeabi-v7a",
-      "size": 3999098,
-      "sha256": "a02531875941ef3b7207a16d68cb876339728a99d72f98fd4062e1d51ebbbbd3",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-armeabi-v7a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.6/prologue-1.0.6-armeabi-v7a.apk"
+      "versionName": "1.0.8-armeabi-v7a",
+      "size": 4008430,
+      "sha256": "638d6a441be0204948c8ce67b97f23880e94bc6cf3634478991f08e0b940be41",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.8/prologue-1.0.8-armeabi-v7a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.8/prologue-1.0.8-armeabi-v7a.apk"
     }
   }
 }
