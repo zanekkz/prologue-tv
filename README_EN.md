@@ -5,7 +5,7 @@
 <p align="center">PROLOGUE is a free, open-source media client for Android TV, designed for cinematic visuals, intuitive remote controls and simple playback.</p>
 
 <p align="center">
-  <a href="https://github.com/zanekkz/prologue-tv/releases/latest"><strong>Download PROLOGUE</strong></a>
+  <a href="https://prologue-tv-download.pages.dev/"><strong>Official download &amp; installation guide</strong></a>
   &nbsp; · &nbsp; <a href="README.md">简体中文</a>
   &nbsp; · &nbsp; <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/AGPL--3.0-333942?style=flat-square" align="middle"></a>
 </p>
@@ -57,16 +57,17 @@ Customize the home screen, media sources and playback preferences, and update PR
 
 ## Download and install
 
-Download the latest version from [GitHub Releases](https://github.com/zanekkz/prologue-tv/releases/latest).
+**[Open the official download page](https://prologue-tv-download.pages.dev/)** to download the latest stable APK directly.
 
-| System architecture | APK identifier |
-|---|---|
-| **ARM64 (64-bit)** | `arm64-v8a` |
-| **ARMv7 (32-bit)** | `armeabi-v7a` |
+1. Choose the 32-bit (`armeabi-v7a`) or 64-bit (`arm64-v8a`) package that matches your TV. If you are unsure, try 32-bit first, then 64-bit if it is incompatible.
+2. Copy the APK to a USB drive, plug it into your TV, and open the file using its file manager. You can also transfer it from an Android phone or download it using the TV browser, if supported.
+3. The download page includes detailed installation instructions, including guidance for using an AI assistant (currently in Chinese).
 
-Choose the APK that matches the Android system running on your TV.
+Starting with 1.0.8, TMDB metadata is available through the built-in service without configuring a personal API key. You can still use your own key under **Settings → Home & TMDB**. Manage media sources under **Settings → Media sources** and use only content you are authorized to access.
 
-After installation, add a compatible TVBox source under **Settings → Media sources**. Only some TVBox formats are supported. If needed, enter your own TMDB API key under **Home & TMDB**.
+PROLOGUE is designed for Android TVs and TV boxes that support APK installation.
+
+Alternative downloads: [Gitee releases](https://gitee.com/zanekkz/prologue-tv/releases) · [GitHub Releases](https://github.com/zanekkz/prologue-tv/releases/latest)
 
 
 ## Privacy

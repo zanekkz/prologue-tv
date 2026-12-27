@@ -5,7 +5,7 @@
 <p align="center">PROLOGUE 是一款专为 Android TV 设计的免费开源影视客户端，注重电影画面的呈现、自然的遥控器交互与简洁的播放体验。</p>
 
 <p align="center">
-  <a href="https://github.com/zanekkz/prologue-tv/releases/latest"><strong>下载 PROLOGUE</strong></a>
+  <a href="https://prologue-tv-download.pages.dev/"><strong>官方下载与安装教程</strong></a>
   &nbsp; · &nbsp; <a href="README_EN.md">English</a>
   &nbsp; · &nbsp; <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/AGPL--3.0-333942?style=flat-square" align="middle"></a>
 </p>
@@ -57,16 +57,17 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/zanekkz/prologue-tv/releases/latest) 下载最新版本。
+**[打开官方下载页](https://prologue-tv-download.pages.dev/)**，可直接下载最新正式版 APK，不需要在代码仓库里查找安装包。
 
-| 系统架构 | 安装包标识 |
-|---|---|
-| **ARM64（64 位）** | `arm64-v8a` |
-| **ARMv7（32 位）** | `armeabi-v7a` |
+1. 选择电视系统对应的 32 位（`armeabi-v7a`）或 64 位（`arm64-v8a`）安装包。不确定时，可先试 32 位，若提示不兼容再试 64 位。
+2. 将 APK 复制到 U 盘并插入电视，在电视的文件管理器中打开安装。也可以使用安卓手机传文件，或通过电视浏览器下载（如设备支持）。
+3. 下载页提供详细安装教程及 AI 助手辅助安装说明。
 
-请根据电视实际运行的 Android 系统架构选择安装包。
+自 1.0.8 起，默认提供 TMDB 影视资料服务，无需自行申请 API Key；仍可在「设置 → 首页与 TMDB」中配置自己的 Key。在「设置 → 影视源」中可管理影视源，请仅使用具有合法授权的内容。
 
-安装后，在「设置 → 影视源」中添加兼容的 TVBox 格式影视源（部分格式受支持），并根据需要在「首页与 TMDB」中配置自己的 TMDB API Key。
+本应用适用于支持 APK 安装的安卓电视及电视盒子，并非手机或电脑客户端。
+
+备用下载：[Gitee 发行版](https://gitee.com/zanekkz/prologue-tv/releases) · [GitHub Releases](https://github.com/zanekkz/prologue-tv/releases/latest)
 
 
 ## 隐私
