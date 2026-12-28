@@ -1,22 +1,22 @@
 {
   "applicationId": "dev.prologue",
-  "versionCode": 25,
-  "versionName": "1.0.9",
-  "notes": "紧急修复！请一定要更新！\n\n- 增加了额外的音频解码插件，如果还是没声音请反馈给我\n- 顺便优化了部分界面的流畅度，可能会丝滑一些\n- 增加新版本提醒，下载完成后自动弹出安装提示\n",
+  "versionCode": 26,
+  "versionName": "1.0.91",
+  "notes": "改善部分网络下的内置源加载和更新下载，连接失败时可直接重试。\n",
   "apks": {
     "arm64-v8a": {
-      "versionName": "1.0.9-arm64-v8a",
-      "size": 4914938,
-      "sha256": "6191a1f3b192255c8d97c03af4323c75cce35efae7533618e8f8bf4e45dea15b",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.9/prologue-1.0.9-arm64-v8a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.9/prologue-1.0.9-arm64-v8a.apk"
+      "versionName": "1.0.91-arm64-v8a",
+      "size": 4919034,
+      "sha256": "5db8873c470a23878d5007bfb9a70fb8b12bcc2c2525eb3673b38c79dfe803d0",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-arm64-v8a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-arm64-v8a.apk"
     },
     "armeabi-v7a": {
-      "versionName": "1.0.9-armeabi-v7a",
-      "size": 4898562,
-      "sha256": "65df648af7ab84b501a414c5629f60fcbc50471b3e1eb9ee7410d6cae5a7c6ac",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.9/prologue-1.0.9-armeabi-v7a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.9/prologue-1.0.9-armeabi-v7a.apk"
+      "versionName": "1.0.91-armeabi-v7a",
+      "size": 4902658,
+      "sha256": "9da0878e45ab5019bc9686a0cc6702178f015423a2a6e48706143a0bcb3e69a0",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-armeabi-v7a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-armeabi-v7a.apk"
     }
   }
 }
