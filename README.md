@@ -10,7 +10,8 @@
   &nbsp; · &nbsp; <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/AGPL--3.0-333942?style=flat-square" align="middle"></a>
 </p>
 
-<img src="docs/screenshots/1.0.2/home.jpg" alt="PROLOGUE 首页" width="100%">
+<img src="docs/screenshots/1.0.91/home.jpg" alt="PROLOGUE 首页" width="100%">
+<p align="center"><sub>Android TV · v1.0.91 模拟器截图，使用 Blender 开放电影与示例观看记录。</sub></p>
 
 
 ## 产品体验
@@ -19,40 +20,38 @@
 
 以电影画面为中心，结合 TMDB 提供的影视资料、高清海报、背景剧照与影片标题 Logo，呈现丰富的影视内容。
 
-<img src="docs/screenshots/1.0.2/library.jpg" alt="影视片库" width="100%">
+<img src="docs/screenshots/1.0.91/library.jpg" alt="影视片库" width="100%">
 
 ### 专为遥控器设计
 
 适合大屏的搜索布局、清晰的焦点反馈与自然的界面过渡，让影视浏览和搜索更加流畅。
 
 <p align="center">
-  <img src="docs/screenshots/1.0.2/keyboard.jpg" alt="搜索输入" width="49%">
-  <img src="docs/screenshots/1.0.2/search.jpg" alt="搜索结果" width="49%">
+  <img src="docs/screenshots/1.0.91/keyboard.jpg" alt="搜索输入" width="49%">
+  <img src="docs/screenshots/1.0.91/search.jpg" alt="搜索结果" width="49%">
 </p>
 
 ### 从发现到观看
 
 查看影片资料与剧情简介，支持自动预览、多线路播放及剧集选择。
 
-<img src="docs/screenshots/1.0.2/synopsis.jpg" alt="影片简介" width="100%">
+<img src="docs/screenshots/1.0.91/archive.jpg" alt="影片简介" width="100%">
 
 ### 专注于画面
 
 简洁的播放器界面，支持进度调整、快进与快退、音轨切换及字幕设置。
 
-<img src="docs/screenshots/1.0.2/player.jpg" alt="播放器" width="100%">
-
 ### 继续未完的故事
 
 本地保存观看记录，按作品聚合展示，每集独立记录播放进度。
 
-<img src="docs/screenshots/1.0.2/resume.jpg" alt="继续观看" width="100%">
+<img src="docs/screenshots/1.0.91/synopsis.jpg" alt="影片详情页的继续播放入口" width="100%">
 
 ### 个性化设置
 
 按个人偏好配置首页、影视源及播放体验，支持应用内更新。
 
-<img src="docs/screenshots/1.0.2/settings.jpg" alt="播放与字幕设置" width="100%">
+<img src="docs/screenshots/1.0.91/settings.jpg" alt="播放与字幕设置" width="100%">
 
 
 ## 下载与安装
@@ -99,7 +98,11 @@ PROLOGUE 是一个关于大屏视觉设计与观影体验的个人开源项目�
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-截图中的开放电影与海报来自 [Blender Studio](https://studio.blender.org/films/)。[Big Buck Bunny](https://peach.blender.org/about/) © 2008 Blender Foundation · [Sintel](https://durian.blender.org/) © 2010 Blender Foundation · [Tears of Steel](https://mango.blender.org/) © 2012 Blender Foundation · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+开放电影及海报素材 · [Blender Studio](https://studio.blender.org/films/)
+
+- Big Buck Bunny © Blender Foundation · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+- Elephants Dream © Blender Foundation / Netherlands Media Art Institute · [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/)
+- Spring, Coffee Run, WING IT! © Blender Foundation / Blender Studio · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 PROLOGUE 不托管或分发影视内容。请使用具有合法授权的影视源与内容。第三方素材版权归各自权利人所有。
 

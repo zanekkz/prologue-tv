@@ -10,7 +10,8 @@
   &nbsp; · &nbsp; <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/AGPL--3.0-333942?style=flat-square" align="middle"></a>
 </p>
 
-<img src="docs/screenshots/1.0.2/home.jpg" alt="PROLOGUE home screen" width="100%">
+<img src="docs/screenshots/1.0.91/home.jpg" alt="PROLOGUE home screen" width="100%">
+<p align="center"><sub>Android TV emulator · v1.0.91 · Open movies from Blender Studio, with sample viewing history.</sub></p>
 
 
 ## The viewing experience
@@ -19,40 +20,38 @@
 
 Explore films and series through high-resolution posters, backdrops, title artwork and metadata from TMDB.
 
-<img src="docs/screenshots/1.0.2/library.jpg" alt="Media library" width="100%">
+<img src="docs/screenshots/1.0.91/library.jpg" alt="Media library" width="100%">
 
 ### Designed for the remote
 
 A search layout tailored to the big screen, clear focus indicators and smooth transitions make browsing and searching easy.
 
 <p align="center">
-  <img src="docs/screenshots/1.0.2/keyboard.jpg" alt="Search keyboard" width="49%">
-  <img src="docs/screenshots/1.0.2/search.jpg" alt="Search results" width="49%">
+  <img src="docs/screenshots/1.0.91/keyboard.jpg" alt="Search keyboard" width="49%">
+  <img src="docs/screenshots/1.0.91/search.jpg" alt="Search results" width="49%">
 </p>
 
 ### From discovery to playback
 
 Read the synopsis and explore details, watch automatic previews, switch streams and choose episodes.
 
-<img src="docs/screenshots/1.0.2/synopsis.jpg" alt="Synopsis" width="100%">
+<img src="docs/screenshots/1.0.91/archive.jpg" alt="Synopsis" width="100%">
 
 ### Focus on the picture
 
 A clean player lets you seek, fast-forward, rewind, switch audio tracks and adjust subtitles.
 
-<img src="docs/screenshots/1.0.2/player.jpg" alt="Player" width="100%">
-
 ### Pick up where you left off
 
 Viewing history stays on your device, grouped by title. Each episode has its own saved position.
 
-<img src="docs/screenshots/1.0.2/resume.jpg" alt="Continue watching" width="100%">
+<img src="docs/screenshots/1.0.91/synopsis.jpg" alt="Resume playback from the film detail screen" width="100%">
 
 ### Make it yours
 
 Customize the home screen, media sources and playback preferences, and update PROLOGUE in the app.
 
-<img src="docs/screenshots/1.0.2/settings.jpg" alt="Playback and subtitle settings" width="100%">
+<img src="docs/screenshots/1.0.91/settings.jpg" alt="Playback and subtitle settings" width="100%">
 
 
 ## Download and install
@@ -99,7 +98,11 @@ Some metadata and images are provided by [TMDB](https://www.themoviedb.org/).
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-The open movies and posters shown in the screenshots come from [Blender Studio](https://studio.blender.org/films/). [Big Buck Bunny](https://peach.blender.org/about/) © 2008 Blender Foundation · [Sintel](https://durian.blender.org/) © 2010 Blender Foundation · [Tears of Steel](https://mango.blender.org/) © 2012 Blender Foundation · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+Open movies and artwork · [Blender Studio](https://studio.blender.org/films/)
+
+- Big Buck Bunny © Blender Foundation · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+- Elephants Dream © Blender Foundation / Netherlands Media Art Institute · [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/)
+- Spring, Coffee Run, WING IT! © Blender Foundation / Blender Studio · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 PROLOGUE does not host or distribute video content. Use only authorized sources and content. Third-party materials belong to their respective rights holders.
 
