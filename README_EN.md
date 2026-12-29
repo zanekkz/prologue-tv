@@ -41,6 +41,8 @@ Read the synopsis and explore details, watch automatic previews, switch streams 
 
 A clean player lets you seek, fast-forward, rewind, switch audio tracks and adjust subtitles.
 
+<img src="docs/screenshots/1.0.91/player.jpg" alt="Full-screen playback controls with a silent demo made from a Big Buck Bunny still" width="100%">
+
 ### Pick up where you left off
 
 Viewing history stays on your device, grouped by title. Each episode has its own saved position.
