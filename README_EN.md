@@ -10,7 +10,7 @@
   &nbsp; · &nbsp; <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/AGPL--3.0-333942?style=flat-square" align="middle"></a>
 </p>
 
-<img src="docs/screenshots/1.0.91/home.jpg" alt="PROLOGUE home screen" width="100%">
+<img src="docs/screenshots/1.0.91/home-wide.jpg" alt="PROLOGUE home screen" width="100%">
 <p align="center"><sub>Android TV emulator · v1.0.91 · Open movies from Blender Studio, with sample viewing history.</sub></p>
 
 
@@ -100,9 +100,9 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Open movies and artwork · [Blender Studio](https://studio.blender.org/films/)
 
-- Big Buck Bunny © Blender Foundation · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+- Big Buck Bunny, Sintel, Tears of Steel © Blender Foundation · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
 - Elephants Dream © Blender Foundation / Netherlands Media Art Institute · [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/)
-- Spring, Coffee Run, WING IT! © Blender Foundation / Blender Studio · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Spring, Coffee Run, WING IT!, Sprite Fright © Blender Foundation / Blender Studio · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 PROLOGUE does not host or distribute video content. Use only authorized sources and content. Third-party materials belong to their respective rights holders.
 
