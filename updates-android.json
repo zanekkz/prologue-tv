@@ -1,22 +1,22 @@
 {
   "applicationId": "dev.prologue",
-  "versionCode": 26,
-  "versionName": "1.0.91",
-  "notes": "改善部分网络下的内置源加载和更新下载，连接失败时可直接重试。\n",
+  "versionCode": 28,
+  "versionName": "1.1.0",
+  "notes": "**更新说明｜PROLOGUE 1.1.0**\n\n这是序幕在 2026 年的最后一个版本，也是为新的一年准备的一份小礼物\n\n- 新增节日主题支持，新的一年，希望能有更多的仪式感\n- 新增背景选择，可自由切换默认、常驻及节日背景\n- 全面调整界面材质、字号、间距与遥控器焦点反馈\n- 重做搜索结果布局，优化搜索速度与同名影视聚合\n- 播放器新增实际画质与音频规格显示，优化控制栏和快进体验\n- 优化启动、页面切换、选集和跨季续播体验\n- 修复多项已知问题\n\n新年快乐，2027 年见\n",
   "apks": {
     "arm64-v8a": {
-      "versionName": "1.0.91-arm64-v8a",
-      "size": 4919034,
-      "sha256": "5db8873c470a23878d5007bfb9a70fb8b12bcc2c2525eb3673b38c79dfe803d0",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-arm64-v8a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-arm64-v8a.apk"
+      "versionName": "1.1.0-arm64-v8a",
+      "size": 5222250,
+      "sha256": "c0d25c6806038aee4024efb2ff79fa2bc0b27afb4e5679b081a99af3d7c6443a",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.1.0/prologue-1.1.0-arm64-v8a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.1.0/prologue-1.1.0-arm64-v8a.apk"
     },
     "armeabi-v7a": {
-      "versionName": "1.0.91-armeabi-v7a",
-      "size": 4902658,
-      "sha256": "9da0878e45ab5019bc9686a0cc6702178f015423a2a6e48706143a0bcb3e69a0",
-      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-armeabi-v7a.apk",
-      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.0.91/prologue-1.0.91-armeabi-v7a.apk"
+      "versionName": "1.1.0-armeabi-v7a",
+      "size": 5205874,
+      "sha256": "45119e53630a9f16e7edfb36f6f2539ead1bab2c235e7141f0b4206bbec7b328",
+      "github": "https://github.com/zanekkz/prologue-tv/releases/download/v1.1.0/prologue-1.1.0-armeabi-v7a.apk",
+      "gitee": "https://gitee.com/zanekkz/prologue-tv/releases/download/v1.1.0/prologue-1.1.0-armeabi-v7a.apk"
     }
   }
 }
