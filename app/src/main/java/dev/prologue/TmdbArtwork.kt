@@ -53,7 +53,6 @@ private fun networkFailure(error: IOException): String {
 internal data class BackdropQuery(val title: String, val year: String, val category: String, val genre: String)
 internal val Film.artworkQuery get() = BackdropQuery(title, year, category, genre)
 
-internal const val TMDB_IMAGE_PROXY_HOST = "prologue-tmdb-images.vercel.app"
 internal const val TMDB_API_BASE_URL = "https://api.tmdb.org/3"
 internal const val TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
 
@@ -63,19 +62,6 @@ internal enum class TmdbImageSize(val upstream: String, val landscape: Boolean =
 
 internal data class TmdbImage(val path: String, val size: TmdbImageSize) {
     val directUrl get() = "$TMDB_IMAGE_BASE_URL/${size.upstream}$path"
-    val proxyUrl get() = "https://$TMDB_IMAGE_PROXY_HOST/t/p/${size.upstream}$path"
-    val optimizedUrl get() = optimizedTmdbImage("/t/p/${size.upstream}$path")
-}
-
-private fun optimizedTmdbImage(path: String): String {
-    return HttpUrl.Builder()
-        .scheme("https")
-        .host(TMDB_IMAGE_PROXY_HOST)
-        .encodedPath("/_vercel/image")
-        .addQueryParameter("url", "https://image.tmdb.org$path")
-        .addQueryParameter("w", "1280")
-        .addQueryParameter("q", "75")
-        .build().toString()
 }
 
 internal data class TmdbHero(val image: TmdbImage, val mayContainText: Boolean)
@@ -83,7 +69,6 @@ internal data class TmdbArtworkSet(
     val backdrop: TmdbImage?,
     val logo: TmdbImage?,
     val heroes: List<TmdbHero>,
-    val logoLanguage: String = "",
     val heroLogos: List<TmdbImage> = emptyList(),
 )
 
@@ -92,6 +77,8 @@ internal data class DetailCredits(val cast: List<DetailPerson>, val directors: L
 internal data class DetailMetadata(
     val title: String, val originalTitle: String, val overview: String,
     val facts: List<Pair<String, String>>, val production: List<Pair<String, String>>,
+    val seasons: List<TvSeason> = emptyList(),
+    val mainlandTitle: String? = null,
 )
 
 private fun JSONObject.entries(key: String): List<JSONObject> {
@@ -118,7 +105,7 @@ internal data class TmdbWork(
 )
 
 private data class TmdbMatch(val id: TmdbId, val poster: TmdbImage?, val backdrop: TmdbImage?, val genres: Set<Int>)
-private data class TmdbImages(val backdrop: TmdbImage?, val logo: TmdbImage?, val heroes: List<TmdbHero>, val logoLanguage: String, val gallery: List<TmdbImage>, val heroLogos: List<TmdbImage>)
+private data class TmdbImages(val backdrop: TmdbImage?, val logo: TmdbImage?, val heroes: List<TmdbHero>, val gallery: List<TmdbImage>, val heroLogos: List<TmdbImage>)
 private val rasterPath = Regex("/[A-Za-z0-9_.-]+\\.(jpg|jpeg|png|webp)")
 private val alphaPath = Regex("/[A-Za-z0-9_.-]+\\.png")
 
@@ -132,11 +119,20 @@ private val TmdbReadToken = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_
 internal fun validTmdbCredential(value: String): Boolean =
     TmdbV3ApiKey.matches(value) || TmdbReadToken.matches(value)
 
+private const val MANUAL_MODE = "manual_mode"
 private const val CUSTOM_CREDENTIAL = "read_token"
+private const val USE_TMDB_SERVICE = "@prologue-server"
 private const val HOME_FEED_MAX_AGE = 6 * 3_600_000L
 
-internal fun tmdbRequest(url: HttpUrl.Builder, credential: String): Request {
+internal fun tmdbRequest(url: HttpUrl.Builder, credential: String, serviceUrl: String = ""): Request {
     val request = Request.Builder()
+    if (credential == USE_TMDB_SERVICE) {
+        val service = requireNotNull(HttpUrl.parse(serviceUrl))
+        val localFixture = BuildConfig.DEBUG && service.scheme() == "http" && service.host() == "127.0.0.1"
+        require((service.scheme() == "https" || localFixture) && service.encodedPath() == "/3")
+        // Preserve the /3 path and query, but never attach a key to the facade.
+        return request.url(url.scheme(service.scheme()).host(service.host()).port(service.port()).build()).build()
+    }
     if (TmdbV3ApiKey.matches(credential)) {
         url.addQueryParameter("api_key", credential)
     } else {
@@ -146,16 +142,19 @@ internal fun tmdbRequest(url: HttpUrl.Builder, credential: String): Request {
 }
 
 internal class TmdbArtwork(context: Context) {
-    private val buildToken = context.getString(R.string.tmdb_build_token).trim()
+    private val serviceUrl = context.getString(R.string.tmdb_service_url).trim()
+    private val defaultCredential = if (serviceUrl.isNotBlank()) USE_TMDB_SERVICE else ""
     private val preferences = context.getSharedPreferences("tmdb", Context.MODE_PRIVATE)
     private val homeCache = context.getSharedPreferences("tmdb_home", Context.MODE_PRIVATE)
     private val sourceMatches = WorkMatchCache(context, "tmdb-source-matches-v2")
+    private val titles = WorkMatchCache(context, "tmdb-titles-zh-CN-v1")
+    private fun TmdbId.titleKey() = "$kind:$id"
     private val homeLocks = List(4) { Mutex() }
-    private val homeRequests = Semaphore(4)
+    private val homeRequests = Semaphore(2)
+    private val seriesCache = WorkMatchCache(context, "tmdb-tv-zh-CN-v1")
     private var recommendationAttemptAt: Long? = null
     private var recommendationSession: CredentialSession? = null
     private var refreshedRecommendations: HomeRecommendations? = null
-    private val proxyStatusClient by lazy { OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build() }
     private val client = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false)
         .addNetworkInterceptor(dev.prologue.analytics.UsageAnalytics.get(context).networkMeasurement(image = false))
@@ -166,10 +165,16 @@ internal class TmdbArtwork(context: Context) {
                 }
 
                 override fun callFailed(call: Call, ioe: IOException) {
-                    Log.w("PrologueTmdb", "${call.request().url().host()}${call.request().url().encodedPath()} failed: ${networkFailure(ioe)}")
+                    val reason = if (ioe is java.io.InterruptedIOException) "timeout" else if (call.isCanceled()) "cancelled" else networkFailure(ioe)
+                    Log.w("PrologueTmdb", "${call.request().url().encodedPath()} $reason")
                 }
             })
         }.build()
+    // Keep foreground metadata out of the recommendation queue. Same HTTPS endpoint and quotas.
+    private val builtin by lazy {
+        client.newBuilder().callTimeout(11, TimeUnit.SECONDS).connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS).build()
+    }
     private data class Cached<T>(val value: T?, val expires: Long)
     private class CredentialSession(val credential: String) {
         val matches = LruCache<BackdropQuery, Cached<TmdbMatch>>(64)
@@ -177,6 +182,7 @@ internal class TmdbArtwork(context: Context) {
         val detailMetadata = LruCache<TmdbId, Cached<DetailMetadata>>(32)
         val credits = LruCache<TmdbId, Cached<DetailCredits>>(32)
         val searchLocks = List(4) { Mutex() }
+        val metadataLocks = List(4) { Mutex() }
         val imageLocks = List(4) { Mutex() }
     }
     private val heroOverrides by lazy {
@@ -187,53 +193,45 @@ internal class TmdbArtwork(context: Context) {
 
     @Volatile private var custom = preferences.getString(CUSTOM_CREDENTIAL, null)
         ?.trim()?.takeIf { it.isNotEmpty() }
-    @Volatile private var session = CredentialSession(custom ?: buildToken)
+    @Volatile private var session = CredentialSession(
+        if (custom != null && (!hasBuiltInCredential || preferences.getBoolean(MANUAL_MODE, true)))
+            requireNotNull(custom) else defaultCredential
+    )
 
     var credentialRevision by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
     val customCredential: String? get() = custom
-    val hasBuiltInCredential: Boolean get() = buildToken.isNotEmpty()
+    val hasBuiltInCredential: Boolean get() = defaultCredential.isNotEmpty()
+
+    val usesManualKey: Boolean get() = session.credential != USE_TMDB_SERVICE
 
     @Synchronized
-    fun configure(credential: String?): Boolean {
-        val editor = preferences.edit()
+    fun configure(credential: String?, manual: Boolean): Boolean {
+        if (credential != null && !validTmdbCredential(credential)) return false
+        if (manual && credential == null && hasBuiltInCredential || !manual && !hasBuiltInCredential) return false
+        val editor = preferences.edit().putBoolean(MANUAL_MODE, manual)
         if (credential == null) editor.remove(CUSTOM_CREDENTIAL)
         else editor.putString(CUSTOM_CREDENTIAL, credential)
         if (!editor.commit()) return false
         custom = credential
-        session = CredentialSession(credential ?: buildToken)
+        session = CredentialSession(if (manual) credential.orEmpty() else defaultCredential)
         credentialRevision++
         return true
     }
 
-    suspend fun testApiConnection(candidate: String? = null): String {
-        val credential = candidate ?: session.credential
-        if (credential.isEmpty()) return "TMDB API：未配置凭据"
+    suspend fun testApiConnection(manual: Boolean, candidate: String?): String {
+        val credential = if (manual) candidate.orEmpty() else defaultCredential
+        if (credential.isEmpty()) return "TMDB API：未配置服务或凭据"
         val url = HttpUrl.parse("$TMDB_API_BASE_URL/authentication")!!.newBuilder()
-        return statusRequest(tmdbRequest(url, credential), "TMDB API") { code, _ ->
+        return statusRequest(tmdbRequest(url, credential, serviceUrl), "TMDB API") { code, _ ->
             when (code) {
                 in 200..299 -> "TMDB API：正常（HTTP $code）"
                 401 -> "TMDB API：认证失败（HTTP 401）"
                 403 -> "TMDB API：无权访问（HTTP 403）"
                 429 -> "TMDB API：请求过于频繁（HTTP 429）"
+                503 -> "TMDB API：服务暂不可用（HTTP 503）"
                 else -> "TMDB API：HTTP $code"
-            }
-        }
-    }
-
-    suspend fun testImageProxy(): String {
-        val request = Request.Builder()
-            .url("https://$TMDB_IMAGE_PROXY_HOST/t/p/w500/1E5baAaEse26fej7uHcjOgEE2t2.jpg")
-            .build()
-        return statusRequest(request, "图片代理", proxyStatusClient) { code, response ->
-            when {
-                code == 200 && response.header("Content-Type").orEmpty().startsWith("image/") ->
-                    "图片代理：正常（HTTP 200，${response.header("Content-Type")}）"
-                code == 200 -> "图片代理：响应不是图片（HTTP 200）"
-                code == 401 || code == 403 -> "图片代理：访问被拒绝（HTTP $code）"
-                code == 429 -> "图片代理：请求过于频繁（HTTP 429）"
-                else -> "图片代理：HTTP $code"
             }
         }
     }
@@ -241,10 +239,9 @@ internal class TmdbArtwork(context: Context) {
     private suspend fun statusRequest(
         request: Request,
         label: String,
-        requestClient: OkHttpClient = client,
         responseMessage: (Int, okhttp3.Response) -> String,
     ): String = suspendCancellableCoroutine { continuation ->
-        val call = requestClient.newCall(request)
+        val call = client.newCall(request)
         call.timeout().timeout(15, TimeUnit.SECONDS)
         Log.i("PrologueTmdbStatus", "$label request ${request.url().host()}${request.url().encodedPath()}")
         continuation.invokeOnCancellation { call.cancel() }
@@ -383,6 +380,7 @@ internal class TmdbArtwork(context: Context) {
             val data = fetch("/${id.kind}/${id.id}") {
                 addQueryParameter("language", "zh-CN")
                 if (checkingAliases) addQueryParameter("append_to_response", "translations,alternative_titles")
+                else if (id.kind != "tv") addQueryParameter("append_to_response", "translations")
             } ?: return null to false
             if (checkingAliases && title.key !in reverseTitleAliases(data, id.kind).map(::matchTitleKey)) continue
             if (title.season != null) {
@@ -391,6 +389,9 @@ internal class TmdbArtwork(context: Context) {
                 val firstAir = matchYear.find(season.field("air_date"))?.value?.toInt()
                 val seriesYear = matchYear.find(data.field("first_air_date"))?.value?.toInt()
                 if (expectedYear != null && expectedYear != firstAir && expectedYear != seriesYear) continue
+            }
+            if (data.optInt("id") == id.id && current === session) {
+                current.detailMetadata.put(id, cached(detailMetadataFrom(data, id.kind == "tv"), true))
             }
             val genres = data.entries("genres").mapNotNull { it.optInt("id").takeIf { value -> value > 0 } }
             data.put("genre_ids", org.json.JSONArray(genres))
@@ -436,23 +437,68 @@ internal class TmdbArtwork(context: Context) {
 
     fun cachedDetailMetadata(id: TmdbId): DetailMetadata? = session.detailMetadata.get(id)?.value
 
+    fun cachedMainlandTitle(id: TmdbId): String? =
+        cachedDetailMetadata(id)?.mainlandTitle ?: titles.get(id.titleKey())?.value?.takeIf(String::isNotBlank)
+
+    suspend fun heroTitle(id: TmdbId): String? {
+        titles.get(id.titleKey())?.let { return it.value.takeIf(String::isNotBlank) }
+        return detailMetadata(id)?.mainlandTitle
+    }
+
     suspend fun detailMetadata(id: TmdbId): DetailMetadata? {
+        val current = session
+        return current.metadataLocks[(id.hashCode() and Int.MAX_VALUE) % current.metadataLocks.size].withLock {
+            if (session !== current) null else fetchMetadata(id)
+        }
+    }
+
+    private suspend fun fetchMetadata(id: TmdbId): DetailMetadata? {
         val current = session
         if (current.credential.isBlank()) return null
         current.detailMetadata.get(id)?.takeIf { it.expires > SystemClock.elapsedRealtime() }?.let { return it.value }
+        val lightweight = id.kind == "tv" && current.credential == USE_TMDB_SERVICE
+        if (lightweight) {
+            val stored = withContext(Dispatchers.IO) {
+                seriesCache.get(id.titleKey())?.let { entry ->
+                    runCatching { detailMetadataFrom(JSONObject(entry.value), true) }.getOrNull()
+                }
+            }
+            if (stored != null && current === session) {
+                current.detailMetadata.put(id, cached(stored, true))
+                return stored
+            }
+        }
         val response = requestJson("/${id.kind}/${id.id}", current.credential, 1024 * 1024L) {
             addQueryParameter("language", "zh-CN")
-            addQueryParameter("append_to_response", "translations")
-        }
+            if (!lightweight) addQueryParameter("append_to_response", "translations")
+        } ?: if (!lightweight && id.kind == "tv" && current === session) {
+            // A large translations response can fail even though the smaller season catalogue is reachable.
+            requestJson("/tv/${id.id}", current.credential, 512 * 1024L) {
+                addQueryParameter("language", "zh-CN")
+            }
+        } else null
         if (current !== session) return null
-        val result = response?.let { detailMetadataFrom(it, id.kind == "tv") }
+        val result = response?.takeIf { it.optInt("id") == id.id }?.let {
+            withContext(Dispatchers.Default) { detailMetadataFrom(it, id.kind == "tv") }
+        }
+        if (result != null) withContext(Dispatchers.IO) {
+            if (lightweight && result.seasons.isNotEmpty() && response != null) {
+                val raw = response.toString()
+                if (raw.length < 32768) seriesCache.put(id.titleKey(), WorkMatchCache.Entry(raw, false), 6 * 3600_000L)
+            }
+            val title = result.mainlandTitle
+            if (title != null || titles.get(id.titleKey()) == null) {
+                titles.put(id.titleKey(), WorkMatchCache.Entry(title.orEmpty(), title == null),
+                    if (title == null) 3_600_000L else 86_400_000L)
+            }
+        }
         current.detailMetadata.put(id, cached(result, result != null))
         return result
     }
 
     fun cachedDetailArtwork(work: TmdbWork): TmdbArtworkSet {
         val artwork = session.images.get(work.id)?.value
-        return TmdbArtworkSet(artwork?.backdrop ?: work.backdrop, artwork?.logo, emptyList(), artwork?.logoLanguage.orEmpty())
+        return TmdbArtworkSet(artwork?.backdrop ?: work.backdrop, artwork?.logo, emptyList(), artwork?.heroLogos.orEmpty())
     }
 
     suspend fun images(work: TmdbWork, home: Boolean = false): TmdbArtworkSet? = images(session, work.id, work.backdrop, home)
@@ -464,14 +510,14 @@ internal class TmdbArtwork(context: Context) {
             }
             if (current !== session) return@withLock null
             val key = "hero-art:${id.kind}:${id.id}"
-            val stored = homeCache.getString(key, null)?.let {
-                runCatching { JSONObject(it) }.getOrNull()
+            val stored = withContext(Dispatchers.Default) {
+                homeCache.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
             }
             val fresh = System.currentTimeMillis() - homeCache.getLong("$key:time", 0) in 0 until 86_400_000L
             val json = if (stored != null && fresh) stored else requestJson(
                 "/${id.kind}/${id.id}/images", current.credential, 2L * 1024 * 1024,
             ) {}?.also { response ->
-                if (home && current === session) {
+                if (home && current === session) withContext(Dispatchers.IO) {
                     // Persist only the fields needed to re-run the existing artwork selection.
                     val edit = homeCache.edit().putString(key, response.toString())
                         .putLong("$key:time", System.currentTimeMillis())
@@ -498,7 +544,6 @@ internal class TmdbArtwork(context: Context) {
             (listOfNotNull(override) + images?.heroes.orEmpty() +
                 listOfNotNull(backdrop?.let { TmdbHero(it, false) }))
                 .distinctBy { it.image.path },
-            logoLanguage = images?.logoLanguage.orEmpty(),
             heroLogos = images?.heroLogos.orEmpty(),
         )
     }
@@ -539,16 +584,17 @@ internal class TmdbArtwork(context: Context) {
     private var heroFeedRetryAt = 0L
     private var heroFeedSession: CredentialSession? = null
     private var heroSelectionRetryAt = 0L
+    private var preparationOffset = 0
     private var heroSelectionAttempt: Pair<Long, Int>? = null
 
     private suspend fun heroPool(count: Int): List<TmdbWork> = withContext(Dispatchers.Default) {
         val today = homeDates().today
         val eligible: (TmdbWork) -> Boolean = { it.backdrop != null && it.homeEligible(today) }
         (heroFeeds.flatMap { feed ->
-            cachedHome(feed.key, feed.kind).filter(eligible).take(
-                if (feed.filters.isEmpty()) count * 2 else count,
-            )
-        } + heroPageFeeds.flatMap { cachedHome(it.key, it.kind).filter(eligible) }).distinctBy { it.id }
+            cachedHome(feed.key, feed.kind).filter(eligible)
+        } + heroPageFeeds.flatMap { cachedHome(it.key, it.kind).filter(eligible) } +
+            (recentFeeds(homeDates()) + ratedFeeds + trendingFeeds.filterNot { it in heroFeeds })
+                .flatMap { cachedHome(it.key, it.kind).filter(eligible).take(count) }).distinctBy { it.id }
     }
 
     suspend fun cachedHero(): List<TmdbWork> = withContext(Dispatchers.Default) {
@@ -598,17 +644,25 @@ internal class TmdbArtwork(context: Context) {
         val existing = cachedHero()
         val saved = heroSchedule ?: restoredHeroSchedule
         if (saved?.selection?.window == window && saved.selection.count == count && existing.isNotEmpty() &&
-            existing.size == saved.selection.works.size) return@withLock existing
+            saved.history.firstOrNull()?.day == day && existing.size == count) return@withLock existing
         val started = SystemClock.elapsedRealtime()
         val attempt = window to count
         if (!networkRecovered && heroSelectionAttempt == attempt && started < heroSelectionRetryAt) {
             return@withLock existing
         }
-        val pool = heroPool(count)
-        if (pool.isEmpty()) return@withLock existing
+        if (heroSelectionAttempt != attempt || networkRecovered) preparationOffset = 0
         heroSelectionAttempt = attempt
-        heroSelectionRetryAt = started + 60_000L
+        heroSelectionRetryAt = started + if (existing.isEmpty()) 15_000L else 120_000L
+        val pool = heroPool(count)
+        if (pool.isEmpty()) {
+            heroSelectionAttempt = null
+            return@withLock existing
+        }
         val previousOrder = existing.map { it.film.id }
+        val resizing = saved?.selection?.count != count && existing.isNotEmpty()
+        if (!resizing && existing.isNotEmpty() && pool.none { it.film.id !in previousOrder }) {
+            return@withLock existing
+        }
         val history = saved?.history.orEmpty().filter { it.day in day - 3..day }
         val recent = history.flatMap { it.ids }.toSet()
         val todayDate = homeDates(now).today
@@ -641,9 +695,15 @@ internal class TmdbArtwork(context: Context) {
             }
             rotateHeroes(candidates, count, window, previousOrder, recent).map { it.work }
         }
-        val first = ranked.take(3).firstOrNull { prepareFirst(it) } ?: return@withLock existing
+        val works = withTimeoutOrNull(15_000L) {
+            preparedHeroes(ranked, scored.map { it.first },
+                if (resizing) emptySet() else previousOrder.toSet(), { it.film.id }, preparationOffset) { candidate ->
+                preparationOffset++
+                withTimeoutOrNull(4_000L) { prepareFirst(candidate) } == true
+            }
+        } ?: return@withLock existing
         coroutineContext.ensureActive()
-        val works = listOf(first) + ranked.filterNot { it.id == first.id }
+        preparationOffset = 0
         val order = works.map { it.film.id }
         val today = HeroHistory(day, order, (history.firstOrNull { it.day == day }?.ids.orEmpty() + order).distinct())
         val schedule = HeroSchedule(HeroSelection(window, count, works), listOf(today) + history.filter { it.day < day }.take(3))
@@ -696,9 +756,13 @@ internal class TmdbArtwork(context: Context) {
         val now = SystemClock.elapsedRealtime()
         val last = recommendationAttemptAt
         val existing = refreshedRecommendations
-        val interval = if (force) 60_000L else 15 * 60_000L
+        val interval = if (force && existing?.isEmpty == true) 2_000L else if (force) 60_000L else 15 * 60_000L
         if (recommendationSession === current && last != null && now - last < interval && existing != null) return existing
-        val next = loadRecommendations(refresh = true)
+        // Bound the entire default-service batch when the TV cannot reach the proxy.
+        val next = if (current.credential == USE_TMDB_SERVICE) {
+            withTimeoutOrNull(32_000L) { loadRecommendations(refresh = true) }
+                ?: loadRecommendations(refresh = false)
+        } else loadRecommendations(refresh = true)
         if (current !== session) return existing ?: HomeRecommendations()
         recommendationSession = current
         recommendationAttemptAt = SystemClock.elapsedRealtime()
@@ -833,12 +897,16 @@ internal class TmdbArtwork(context: Context) {
         path: String, credential: String, limit: Long, parameters: HttpUrl.Builder.() -> Unit,
     ): JSONObject? {
         val url = HttpUrl.parse("$TMDB_API_BASE_URL$path")!!.newBuilder().apply(parameters)
-        val request = tmdbRequest(url, credential)
-        return client.newCall(request).readOrNull { response ->
+        val request = tmdbRequest(url, credential, serviceUrl)
+        val transport = if (credential == USE_TMDB_SERVICE) builtin else client
+        val start = SystemClock.elapsedRealtime()
+        return transport.newCall(request).readOrNull { response ->
             val body = response.body() ?: return@readOrNull null
             val source = body.source()
             if (source.request(limit + 1)) return@readOrNull null
-            JSONObject(source.readUtf8())
+            JSONObject(source.readUtf8()).also {
+                if (BuildConfig.DEBUG) Log.i("PrologueTmdb", "$path bodyMs=${SystemClock.elapsedRealtime() - start}")
+            }
         }
     }
 }
@@ -1000,24 +1068,19 @@ private fun selectImages(json: JSONObject): TmdbImages {
         .map { TmdbHero(it.image, it.language.isNotEmpty()) }
     val backdrop = backdrops.minWithOrNull(tvQuality.thenBy { it.language.isNotEmpty() }.then(quality))
     val logos = json.candidates("logos", TmdbImageSize.Logo)
-    val logo = logos
-        .mapNotNull { candidate -> logoLanguageRank(candidate.logoLocale)?.let { it to candidate } }
-        .minWithOrNull(compareBy<Pair<Int, ImageCandidate>> { it.first }
-            .thenComparator { first, second -> quality.compare(first.second, second.second) })?.second
+    val ranked = logos.sortedWith(compareBy<ImageCandidate> {
+        when (it.logoLocale) {
+            "zh-cn", "zh-hans-cn", "zh-hans" -> 0
+            "zh", "zh-sg" -> 1
+            else -> logoLanguageRank(it.logoLocale)?.plus(2) ?: 8
+        }
+    }.then(quality))
+    val logo = ranked.firstOrNull()
     val gallery = backdrops.filter { it.width >= 1280 && it.height >= 720 }
         .sortedWith(tvQuality.thenBy { it.language.isNotEmpty() }.then(quality))
         .map { it.image }.distinctBy { it.path }.take(12)
-    // Home metadata is requested in Simplified Chinese. Keep one candidate per
-    // tier so a broken localized image cannot crowd out the English fallback.
-    val heroLogos = logos.groupBy { candidate ->
-        when {
-            candidate.logoLocale in setOf("zh-cn", "zh-hans", "zh-hans-cn", "zh-sg") -> 0
-            candidate.logoLocale == "zh" -> 1
-            candidate.logoLocale == "en" || candidate.logoLocale.startsWith("en-") -> 2
-            else -> 3
-        }
-    }.toSortedMap().values.mapNotNull { it.minWithOrNull(quality)?.image }.distinct()
-    return TmdbImages(backdrop?.image, logo?.image, heroes, logo?.language.orEmpty(), gallery, heroLogos)
+    val heroLogos = ranked.distinctBy { it.logoLocale }.map { it.image }.distinct().take(4)
+    return TmdbImages(backdrop?.image, logo?.image, heroes, gallery, heroLogos)
 }
 
 
@@ -1030,22 +1093,16 @@ private fun detailMetadataFrom(data: JSONObject, tv: Boolean): DetailMetadata {
         it.field("iso_639_1") == lang && (region == null || it.field("iso_3166_1") == region)
     }.mapNotNull { it.optJSONObject("data")?.field(titleKey)?.takeIf(String::isNotBlank) }.firstOrNull()
     val localized = data.field(titleKey)
-    val title = translated("zh", "CN")
-        ?: localized.takeIf { it.isNotBlank() && it != original && translations.isEmpty() }
-        ?: translated("en", "US") ?: translated("en", "GB") ?: translated("en")
-        ?: original.takeIf { language == "en" && it.isNotBlank() }
-        ?: translated("zh", "HK") ?: translated("zh", "TW")
+    val mainland = translated("zh", "CN") ?: localized.takeIf {
+        it.isNotBlank() && it != original && !data.has("translations")
+    }
+    val title = mainland
+        ?: localized.takeIf { it.isNotBlank() && (it != original || language == "zh") }
+        ?: translated("zh", "SG") ?: translated("zh", "TW") ?: translated("zh", "HK")
+        ?: original.takeIf(String::isNotBlank) ?: localized.takeIf(String::isNotBlank)
+        ?: translated("en")
     fun names(key: String) = data.entries(key).map { it.field("name") }.filter(String::isNotBlank).distinct().joinToString("、")
     fun positive(key: String) = data.optInt(key).takeIf { it > 0 }?.toString().orEmpty()
-    val runtimes = if (tv) {
-        val array = data.optJSONArray("episode_run_time")
-        (0 until (array?.length() ?: 0)).mapNotNull { array?.optInt(it)?.takeIf { minutes -> minutes > 0 } }.distinct().sorted()
-    } else listOfNotNull(data.optInt("runtime").takeIf { it > 0 })
-    val runtime = when (runtimes.size) {
-        0 -> ""
-        1 -> "${runtimes.first()} 分钟"
-        else -> "${runtimes.first()}–${runtimes.last()} 分钟"
-    }
     val chinese = java.util.Locale.SIMPLIFIED_CHINESE
     fun countryName(code: String, original: String): String {
         val region = java.util.Locale("", code)
@@ -1061,7 +1118,7 @@ private fun detailMetadataFrom(data: JSONObject, tv: Boolean): DetailMetadata {
     }
     val votes = data.optInt("vote_count")
     val rating = data.optDouble("vote_average").takeIf { votes > 0 && it.isFinite() }
-        ?.let { String.format(java.util.Locale.ROOT, "评分 %.1f · %,d 人评价", it, votes) }.orEmpty()
+        ?.let { String.format(java.util.Locale.ROOT, "%.1f · %,d 人评价", it, votes) }.orEmpty()
     val status = when (val value = data.field("status")) {
         "Returning Series" -> "更新中"
         "Ended" -> "已完结"
@@ -1073,7 +1130,7 @@ private fun detailMetadataFrom(data: JSONObject, tv: Boolean): DetailMetadata {
     }
     val facts = listOf(
         (if (tv) "首播日期" else "上映日期") to data.field(if (tv) "first_air_date" else "release_date"),
-        "类型" to names("genres"), (if (tv) "单集片长" else "片长") to runtime,
+        "类型" to names("genres"),
         "国家／地区" to countries, "原始语言" to language.takeIf(String::isNotBlank)
             ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(chinese) }.orEmpty(),
         "TMDB 评分" to rating,
@@ -1083,5 +1140,10 @@ private fun detailMetadataFrom(data: JSONObject, tv: Boolean): DetailMetadata {
         title.orEmpty(), original, data.field("overview"), facts.filter { it.second.isNotBlank() },
         listOf("制作公司" to names("production_companies"), "播出平台" to names("networks"))
             .filter { it.second.isNotBlank() },
+        if (!tv) emptyList() else regularSeasons(data.entries("seasons").map { season ->
+            TvSeason(season.optInt("season_number", -1), season.field("name"),
+                matchYear.find(season.field("air_date"))?.value.orEmpty(), season.optInt("episode_count"))
+        }),
+        mainlandTitle = mainland,
     )
 }

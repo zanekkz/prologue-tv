@@ -44,8 +44,16 @@ internal class GridFocus(
     private val columns get() = columnCount.value
     private val requesters = mutableStateMapOf<Int, FocusRequester>()
     private val pending = ArrayDeque<FocusDirection>()
-    private var focusedIndex: Int? = null
+    internal var focusedIndex by mutableStateOf<Int?>(null)
+        private set
     private var moving = false
+
+    // Resolve at entry so moving within the grid never invalidates its content.
+    fun visibleRequester(key: String?): FocusRequester? {
+        if (key == null) return null
+        val item = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return null
+        return requesters[item.index]
+    }
 
     @Composable
     fun item(modifier: Modifier, index: Int, restore: Boolean, onRestored: () -> Unit): Modifier {

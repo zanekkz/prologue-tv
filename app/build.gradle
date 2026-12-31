@@ -1,21 +1,36 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
-def secrets = providers.fileContents(rootProject.layout.projectDirectory.file('secrets.properties')).asText
-def tokenLine = providers.gradleProperty('shareableDebug').isPresent() ? null :
- secrets.getOrElse('').readLines().find { it ==~ /\s*TMDB_API_TOKEN\s*=.*/ }
-def tmdbToken = tokenLine ? tokenLine.split('=', 2)[1].trim() : ''
-if (!tmdbToken.isEmpty() && !(tmdbToken ==~ /[A-Za-z0-9._~-]+/)) {
- throw new GradleException('TMDB_API_TOKEN contains unsupported characters')
+// Only the HTTPS public facade URL is packaged; never a TMDB credential.
+def tmdbServiceUrl = providers.gradleProperty('prologueTmdbServiceUrl').getOrElse('')
+if (tmdbServiceUrl && !(tmdbServiceUrl ==~ /https:\/\/[A-Za-z0-9.-]+\/3/)) {
+ throw new GradleException('TMDB service URL must be an HTTPS /3 endpoint')
 }
 
-def directoryUrl = providers.gradleProperty('prologueSourceDirectory').getOrElse('')
+def directoryUrl = providers.gradleProperty('prologueSourceDirectory').getOrElse('https://prologue-tv-download.pages.dev/api/catalog')
 if (directoryUrl && !(directoryUrl ==~ /(?:https:\/\/|http:\/\/127\.0\.0\.1:)\S+/) ||
     directoryUrl.contains('"') || directoryUrl.contains('\\')) {
  throw new GradleException('Invalid PROLOGUE source directory URL')
 }
 
 def publishedUpdateManifest = 'https://github.com/zanekkz/prologue-tv/releases/latest/download/updates.json'
+def operationsUrl = providers.gradleProperty('prologueOperationsUrl').getOrElse('')
+if (operationsUrl && !(operationsUrl ==~ /(?:https:\/\/[A-Za-z0-9.-]+|http:\/\/127\.0\.0\.1:[0-9]+)\/v1\/operations(?:-test)?/)) {
+ throw new GradleException('Invalid PROLOGUE operations endpoint')
+}
+
+def operationsFallback = providers.gradleProperty('prologueOperationsFallbackUrl').getOrElse('')
+if (operationsFallback && (!(operationsFallback ==~ /(?:https:\/\/[A-Za-z0-9.-]+|http:\/\/127\.0\.0\.1:[0-9]+)\/v1\/operations(?:-test)?/) ||
+    !operationsUrl || operationsFallback.substring(operationsFallback.lastIndexOf('/')) != operationsUrl.substring(operationsUrl.lastIndexOf('/')))) {
+ throw new GradleException('Operations fallback must use the same channel as the primary endpoint')
+}
+def operationsMirror = providers.gradleProperty('prologueOperationsMirrorUrl').getOrElse('')
+def operationsMirrorExpected = 'https://gitee.com/zanekkz/prologue-operations-assets/raw/master/' +
+    (operationsUrl.endsWith('/v1/operations-test') ? 'test' : 'production') + '/manifest.json'
+if (operationsMirror && (!operationsUrl || operationsMirror != operationsMirrorExpected)) {
+    throw new GradleException('Operations mirror must use the dedicated Gitee repository and matching channel')
+}
+
 
 def analyticsTest = providers.gradleProperty('prologueAnalyticsTestUrl').getOrElse('https://prologue-analytics-test.zanekang798.workers.dev/v1/events')
 def analyticsProduction = providers.gradleProperty('prologueAnalyticsProductionUrl').getOrElse('https://prologue-analytics-production.zanekang798.workers.dev/v1/events')
@@ -45,8 +60,22 @@ android {
  }
  namespace 'dev.prologue'
  compileSdk 34
- defaultConfig { applicationId 'dev.prologue'; minSdk 21; targetSdk 34; versionCode 23; versionName '1.0.6'
+ defaultConfig { applicationId 'dev.prologue'; minSdk 21; targetSdk 34; versionCode 28; versionName '1.1.0'
+  if (providers.gradleProperty('prologueTestVersionCode').isPresent()) {
+   if (!gradle.startParameter.taskNames.every { it in ['assembleDebug', ':app:assembleDebug'] } ||
+       gradle.startParameter.taskNames.isEmpty() || !operationsUrl.endsWith('/v1/operations-test') ||
+       !providers.gradleProperty('prologueTestVersionCode').get().isInteger() ||
+       providers.gradleProperty('prologueTestVersionCode').get().toInteger() <= 26) {
+    throw new GradleException('Test version overrides require a debug APK and the isolated operations endpoint')
+   }
+   versionCode providers.gradleProperty('prologueTestVersionCode').get().toInteger()
+   versionName '1.0.12'
+  }
   resValue 'string', 'managed_source_directory', directoryUrl
+  resValue 'string', 'tmdb_service_url', tmdbServiceUrl
+  resValue 'string', 'operations_endpoint', operationsUrl
+  resValue 'string', 'operations_fallback_endpoint', operationsFallback
+  resValue 'string', 'operations_mirror_endpoint', operationsMirror
   ['primary', 'mirror'].each { source ->
    def url = providers.gradleProperty("prologueUpdate" + source.capitalize()).getOrElse(source == 'primary' ? publishedUpdateManifest : 'https://gitee.com/zanekkz/prologue-tv/raw/main/updates-android.json')
    if (url && !(url ==~ /https:\/\/[A-Za-z0-9._\/~%+-]+/)) {
@@ -66,13 +95,20 @@ android {
  buildTypes {
   debug {
    applicationIdSuffix '.test'
+   def qaTmdbPort = providers.gradleProperty('prologueQaTmdbPort').getOrElse('')
+   if (qaTmdbPort && (!(qaTmdbPort ==~ /[0-9]{1,5}/) || !(qaTmdbPort.toInteger() in 1..65535))) {
+    throw new GradleException('Invalid local TMDB fixture port')
+   }
+   if (qaTmdbPort) {
+    resValue 'string', 'tmdb_service_url', "http://127.0.0.1:${qaTmdbPort}/3"
+   } else if (!providers.gradleProperty('prologueTmdbServiceUrl').isPresent()) {
+    resValue 'string', 'tmdb_service_url', 'https://prologue-tv-qa-7ac61.pages.dev/3'
+   }
    versionNameSuffix '-test'
-   resValue 'string', 'tmdb_build_token', tmdbToken
    resValue 'string', 'analytics_endpoint', analyticsTest
   }
   release {
    if (analyticsTestBuild) versionNameSuffix '-test'
-   resValue 'string', 'tmdb_build_token', ''
    resValue 'string', 'analytics_endpoint', analyticsTestBuild ? analyticsTest : analyticsProduction
    minifyEnabled true
    if (providers.gradleProperty('localSignedTest').isPresent()) signingConfig signingConfigs.debug

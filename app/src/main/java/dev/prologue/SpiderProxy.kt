@@ -7,7 +7,7 @@ import java.io.InputStream
 import java.net.NetworkInterface
 
 /** Hosts the TVBox Spider proxy contract on loopback for this JAR's login and media. */
-internal class SpiderProxy(loader: ClassLoader) : NanoHTTPD("127.0.0.1", 0) {
+internal class SpiderProxy private constructor(loader: ClassLoader, port: Int) : NanoHTTPD("127.0.0.1", port) {
     private val proxy = loader.loadClass("com.github.catvod.spider.Proxy").getMethod("proxy", Map::class.java)
 
     init {
@@ -15,6 +15,8 @@ internal class SpiderProxy(loader: ClassLoader) : NanoHTTPD("127.0.0.1", 0) {
     }
 
     override fun serve(session: IHTTPSession): Response {
+        if (BuildConfig.DEBUG) android.util.Log.i("PrologueBridge",
+            "port=$listeningPort")
         if (session.uri != "/proxy" || session.parms["do"].isNullOrBlank()) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
         }
@@ -59,6 +61,15 @@ internal class SpiderProxy(loader: ClassLoader) : NanoHTTPD("127.0.0.1", 0) {
     }
 
     companion object {
+        // Some plugins discover the host during init, before returning a media URL.
+        fun open(loader: ClassLoader): SpiderProxy {
+            for (port in 9978..9999) {
+                try { return SpiderProxy(loader, port) }
+                catch (_: java.net.BindException) { continue }
+            }
+            return SpiderProxy(loader, 0)
+        }
+
         fun isLocalHost(host: String): Boolean {
             if (host in setOf("127.0.0.1", "localhost", "::1")) return true
             return runCatching {

@@ -3,6 +3,7 @@ package dev.prologue.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
@@ -25,6 +30,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
@@ -32,22 +38,64 @@ import androidx.compose.ui.unit.dp
 import dev.prologue.R
 
 @Composable
-internal fun BrandOpening(time: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, onFinished: () -> Unit) {
+internal fun StartupBrandCover(logo: android.graphics.Bitmap? = null) {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        val wordmark = Modifier.fillMaxWidth(646f / 1920f)
+        if (logo != null) Image(remember(logo) { logo.asImageBitmap() }, "PROLOGUE 序幕", wordmark,
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        else Image(painterResource(R.drawable.prologue_wordmark_light), "PROLOGUE 序幕", wordmark)
+    }
+}
+
+@Composable
+internal fun BrandOpening(
+    time: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    ready: Boolean,
+    splash: android.graphics.Bitmap? = null,
+    logo: android.graphics.Bitmap? = null,
+    holiday: dev.prologue.OperationsSnapshot? = null,
+    selectionReady: Boolean = true,
+    preparedTheme: Map<String, android.graphics.Bitmap>? = null,
+    onFinished: () -> Unit,
+) {
+    if (!selectionReady) {
+        StartupBrandCover(logo)
+        return
+    }
+    val theme = holiday?.themeArtwork?.takeIf { it.theme.openingEnabled }
+    if (theme != null && preparedTheme != null) {
+        PackagedThemeOpening(theme, logo, time, preparedTheme, ready, onFinished)
+        return
+    }
+    val hasArtwork = rememberUpdatedState(ready)
     LaunchedEffect(Unit) {
-        traceMotion("opening") { time.animateTo(1f, TvMotion.brandOpening()) }
+        traceMotion("opening") {
+            time.animateTo(.32f, TvMotion.brandOpening(reveal = true))
+            withTimeoutOrNull(750L) { snapshotFlow { hasArtwork.value }.first { it } }
+            time.animateTo(1f, TvMotion.brandOpening(reveal = false))
+        }
         onFinished()
     }
     Canvas(Modifier.fillMaxSize()) {
         drawRect(Color.Black, alpha = 1f - motionPhase(time.value, .22f, .82f))
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Image(painterResource(R.drawable.prologue_wordmark_light), "PROLOGUE 序幕",
-            Modifier.fillMaxWidth(.35f).graphicsLayer {
-                val reveal = motionPhase(time.value, .025f, .32f)
-                val departure = motionPhase(time.value, .33f, .81f)
-                alpha = reveal * (1f - departure)
-                translationY = 8.dp.toPx() * (1f - reveal) - 5.dp.toPx() * departure
-            })
+        if (splash != null) Image(remember(splash) { splash.asImageBitmap() }, null,
+            Modifier.fillMaxSize().graphicsLayer { alpha = 1f - motionPhase(time.value, .22f, .82f) },
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        if (holiday != null) HolidayCanvas(holiday, Modifier.fillMaxSize(), opening = true, openingTime = { time.value })
+        val wordmark = Modifier.fillMaxWidth(646f / 1920f).graphicsLayer {
+            val departure = motionPhase(time.value, .33f, .81f)
+            // The launch cover already displayed the mark, so do not fade from black again.
+            alpha = 1f - departure
+            // Preserve the identical geometry across the system preview and branded opening.
+            scaleX = 1f
+            scaleY = 1f
+            translationY = 0f
+        }
+        if (logo != null) Image(remember(logo) { logo.asImageBitmap() }, "PROLOGUE 序幕", wordmark,
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        else Image(painterResource(R.drawable.prologue_wordmark_light), "PROLOGUE 序幕", wordmark)
     }
 }
 
@@ -64,6 +112,7 @@ private fun mix(start: Float, end: Float, progress: Float) = start + (end - star
 internal fun SharedHeroBackdrop(flight: HeroFlight, progress: State<Float>) {
     val bitmap = flight.slide.image?.bitmap ?: return
     val image = remember(bitmap) { bitmap.asImageBitmap() }
+    val homeBackground = LocalHomeBackground.current
     Canvas(Modifier.fillMaxSize()) {
         val t = progress.value
         val homeHeight = size.height * HomeBackdropHeightFraction
@@ -77,7 +126,7 @@ internal fun SharedHeroBackdrop(flight: HeroFlight, progress: State<Float>) {
         val top = mix(homeTop, (size.height - image.height * detailScale) * .29f, framing)
         val clipTop = mix(homeTop, 0f, t)
         val clipBottom = mix(homeTop + homeHeight, size.height, t)
-        drawRect(PrologueTokens.Background)
+        drawRect(lerp(homeBackground, PrologueTokens.Background, t))
         clipRect(top = clipTop, bottom = clipBottom) {
             withTransform({
                 translate(left, top)
@@ -89,7 +138,7 @@ internal fun SharedHeroBackdrop(flight: HeroFlight, progress: State<Float>) {
             try {
             val viewport = Size(size.width, clipBottom - clipTop)
             val origin = Offset(0f, clipTop)
-            val ink = PrologueTokens.Background
+            val ink = lerp(homeBackground, PrologueTokens.Background, t)
             drawRect(Brush.horizontalGradient(
                 0f to ink.copy(alpha = .93f), .24f to ink.copy(alpha = mix(.82f, .83f, t)),
                 .40f to ink.copy(alpha = mix(.61f, .73f, t)), .44f to ink.copy(alpha = mix(.55f, .67f, t)),

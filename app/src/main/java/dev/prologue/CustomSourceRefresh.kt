@@ -50,13 +50,13 @@ internal class CustomSourceRefresh(context: Context) {
         prefs.edit().putString(digest(plan.base.subscription), entry.toString()).apply()
     }
 
-    suspend fun check(current: SourceSnapshot, manual: Boolean, recover: Boolean): Plan? = mutex.withLock {
+    suspend fun check(current: SourceSnapshot, manual: Boolean): Plan? = mutex.withLock {
         val url = HttpUrl.parse(current.subscription) ?: return null
         val now = SystemClock.elapsedRealtime()
         val lastAttempt = attempts[current.subscription]
-        if (lastAttempt != null && now - lastAttempt < if (manual || recover) 3_000 else 15 * 60_000) return null
+        if (lastAttempt != null && now - lastAttempt < if (manual) 3_000 else 15 * 60_000) return null
         val cached = metadata(current.subscription)
-        if (!manual && !recover && System.currentTimeMillis() - cached.optLong("lastSuccess") in 0 until DAY_MS) return null
+        if (!manual && System.currentTimeMillis() - cached.optLong("lastSuccess") in 0 until SOURCE_WEEK_MS) return null
         attempts[current.subscription] = now
         runSourceRequest {
             val reader = SourceAdapter(app)
@@ -165,5 +165,4 @@ internal class CustomSourceRefresh(context: Context) {
         }
     }
 
-    companion object { private const val DAY_MS = 24 * 60 * 60_000L }
 }

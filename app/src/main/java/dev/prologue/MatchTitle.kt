@@ -15,7 +15,7 @@ private val releaseSuffix = Regex(
 )
 private val yearSuffix = Regex("""[（(【\[]\s*((?:19|20)[0-9]{2})\s*[）)】\]]\s*$""")
 private val seasonSuffix = Regex(
-    """(?:\s*[-–—:：]?\s*[（(]?\s*第\s*([0-9一二三四五六七八九十两兩]+)\s*季|[\s（(–—-]+(?:season\s*|s)([0-9]+))\s*[）)]?$""",
+    """(?:\s*[-–—:：]?\s*[（(]?\s*第\s*([0-9一二三四五六七八九十两兩]+)\s*季|(?:[\s（(–—-]+|(?<=[\u3400-\u9fff]))(?:season\s*|s)([0-9]+))\s*[）)]?$""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -42,7 +42,7 @@ internal fun parseMatchTitle(title: String): MatchTitle {
     return MatchTitle(base, season, year)
 }
 
-private fun chineseSeason(number: String): Int? {
+internal fun chineseSeason(number: String): Int? {
     val digits = "一二三四五六七八九"
     fun digit(value: String): Int? = when (value) {
         "两", "兩" -> 2
@@ -70,3 +70,14 @@ private object ChineseTitleTransliteration {
 internal fun matchTitleKey(title: String): String =
     Normalizer.normalize(simplifiedTitle(Normalizer.normalize(title, Normalizer.Form.NFKC)), Normalizer.Form.NFD)
         .lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
+/** Shared title relevance for typed search and automatic discovery. */
+internal fun titleMatchScore(candidate: String, names: Set<String>): Int =
+    names.filter(String::isNotBlank).maxOfOrNull { name ->
+        when {
+            candidate == name -> 100
+            candidate.startsWith(name) -> 65
+            name in candidate -> 45
+            else -> 0
+        }
+    } ?: 0

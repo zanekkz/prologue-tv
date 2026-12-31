@@ -14,14 +14,15 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.LazyListState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import dev.prologue.model.Film
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import dev.prologue.TMDB_IMAGE_PROXY_HOST
 import dev.prologue.BuildConfig
 import dev.prologue.TmdbImage
+import dev.prologue.TmdbId
 import dev.prologue.TmdbImageSize
 import dev.prologue.readOrNull
 import kotlinx.coroutines.Dispatchers
@@ -61,20 +62,26 @@ internal object ArtworkCache {
         }.build()
     @Volatile private var diskClient: OkHttpClient? = null
 
+    @Volatile private var logoDisk: LogoDisk? = null
+    private val logoEpoch = java.util.concurrent.atomic.AtomicInteger()
+
     @Synchronized fun configure(context: android.content.Context) {
         if (diskClient != null) return
+        logoDisk = LogoDisk(java.io.File(context.noBackupFilesDir, "tmdb-wordmarks-v1"))
         val manager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val heapMiB = manager?.memoryClass ?: 128
-        bitmaps.resize((heapMiB / 5).coerceIn(12, when {
-            manager?.isLowRamDevice == true -> 28
+        val total = android.app.ActivityManager.MemoryInfo().also { manager?.getMemoryInfo(it) }.totalMem
+        lowMemoryDevice = manager?.isLowRamDevice == true || total in 1L..(1152L * 1024 * 1024)
+        val budget = if (lowMemoryDevice) (heapMiB / 8).coerceIn(4, 8) else (heapMiB / 5).coerceIn(12, when {
             constrainedProcess -> 40
             else -> 72
-        }) * 1024 * 1024)
+        })
+        bitmaps.resize(budget * 1024 * 1024)
         val analytics = dev.prologue.analytics.UsageAnalytics.get(context)
         val measureTmdb = analytics.networkMeasurement(image = true)
         diskClient = client.newBuilder()
             .addNetworkInterceptor { chain ->
-                if (chain.request().url().host() in setOf("image.tmdb.org", TMDB_IMAGE_PROXY_HOST)) {
+                if (chain.request().url().host() == "image.tmdb.org") {
                     measureTmdb.intercept(chain)
                 } else chain.proceed(chain.request())
             }
@@ -83,7 +90,7 @@ internal object ArtworkCache {
                 val response = chain.proceed(chain.request())
                 val url = chain.request().url()
                 val cacheControl = response.header("Cache-Control")
-                val publicTmdb = url.host() in setOf("image.tmdb.org", TMDB_IMAGE_PROXY_HOST)
+                val publicTmdb = url.host() == "image.tmdb.org"
                 if (response.isSuccessful && !response.cacheControl().noStore() &&
                     !response.cacheControl().isPrivate() && response.header("Set-Cookie") == null &&
                     (publicTmdb || (cacheControl == null && response.header("Pragma") == null &&
@@ -95,8 +102,12 @@ internal object ArtworkCache {
             }.build()
     }
 
-    private val constrainedProcess = android.os.Build.VERSION.SDK_INT < 23 || !android.os.Process.is64Bit()
-    private val slots = Semaphore(if (constrainedProcess) 2 else 3)
+    @Volatile var lowMemoryDevice = false
+        private set
+    internal val constrainedProcess get() = lowMemoryDevice || TvMotion.compact
+    private val singleSlot = Semaphore(1)
+    private val normalSlots = Semaphore(if (TvMotion.compact) 2 else 3)
+    private val slots get() = if (lowMemoryDevice) singleSlot else normalSlots
     private val tmdbLocks = List(8) { Mutex() }
     private val sourceLocks = List(32) { Mutex() }
     private val prefetchSlot = Semaphore(1)
@@ -105,11 +116,44 @@ internal object ArtworkCache {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
 
-    fun trimMemory() = bitmaps.trimToSize(bitmaps.maxSize() / 3)
+    fun trimMemory(critical: Boolean = false) {
+        if (critical || lowMemoryDevice) bitmaps.evictAll()
+        else bitmaps.trimToSize(bitmaps.maxSize() / 3)
+    }
 
-    fun diskBytes(): Long? = diskClient?.cache()?.size()
+    fun diskBytes(): Long = (diskClient?.cache()?.size() ?: 0L) + (logoDisk?.bytes() ?: 0L)
+
+    private val indexLock = Mutex()
+    @Volatile private var indexedAt = -1L
+    private val logoPaths = LruCache<TmdbId, String>(256)
+    private val cachedAddresses = LruCache<String, String>(1024)
+
+    // Resolve opaque poster references against the existing public HTTP cache.
+    // Never replay an expired, signed URL on the network.
+    private suspend fun cachedAddress(id: String): String? = withContext(Dispatchers.IO) {
+        indexLock.withLock {
+            cachedAddresses.get(id)?.let { return@withLock it }
+            val now = SystemClock.elapsedRealtime()
+            if (indexedAt < 0L || now - indexedAt >= 60_000L) {
+                val iterator = diskClient?.cache()?.urls() ?: return@withLock null
+                try {
+                    while (iterator.hasNext()) {
+                        val address = iterator.next()
+                        cachedAddresses.put(dev.prologue.playback.digest(address), address)
+                    }
+                    indexedAt = now
+                } catch (_: IOException) { return@withLock null }
+            }
+            cachedAddresses.get(id)
+        }
+    }
 
     fun clear() {
+        logoEpoch.incrementAndGet()
+        logoPaths.evictAll()
+        logoDisk?.clear()
+        cachedAddresses.evictAll()
+        indexedAt = -1L
         diskClient?.cache()?.evictAll()
         bitmaps.evictAll()
         failures.evictAll()
@@ -119,41 +163,73 @@ internal object ArtworkCache {
     fun memory(image: TmdbImage, size: Int): Bitmap? =
         bitmaps.get("tmdb:${image.directUrl}:$size")
 
-    suspend fun loadTmdb(image: TmdbImage, size: Int, home: Boolean = false): Bitmap? {
+    suspend fun cachedLogo(id: TmdbId): Bitmap? = withContext(Dispatchers.IO) {
+        val epoch = logoEpoch.get()
+        logoPaths.get(id)?.let { path ->
+            memory(TmdbImage(path, TmdbImageSize.Logo), 500)?.let { return@withContext it }
+        }
+        val (path, bytes) = logoDisk?.read(id) ?: return@withContext null
+        if (epoch != logoEpoch.get()) return@withContext null
+        logoPaths.put(id, path)
+        val image = TmdbImage(path, TmdbImageSize.Logo)
+        memory(image, 500)?.let { return@withContext it }
+        slots.withPermit {
+            memory(image, 500)?.let { return@withPermit it }
+            val bitmap = decode(bytes, 500, false)?.let(::trimLogoPadding) ?: return@withPermit null
+            if (epoch != logoEpoch.get()) return@withPermit null
+            bitmaps.put("tmdb:${image.directUrl}:500", bitmap)
+            if (BuildConfig.DEBUG) Log.d("PrologueLogo", "disk + decode ${id.kind}/${id.id} bytes=${bytes.size}")
+            bitmap
+        }
+    }
+
+    suspend fun loadTmdb(image: TmdbImage, size: Int, owner: TmdbId? = null): Bitmap? {
         val key = "tmdb:${image.directUrl}:$size"
         return tmdbLocks[(key.hashCode() and Int.MAX_VALUE) % tmdbLocks.size].withLock {
             memory(image, size)?.let { return@withLock it }
             val landscape = image.size.landscape
-            val urls = listOf(image.directUrl, image.proxyUrl) +
-                if (landscape && (!home || image.size != TmdbImageSize.HeroOriginal)) listOf(image.optimizedUrl) else emptyList()
-            val bitmap = urls.firstNotNullOfOrNull { url ->
-                load(url, size, landscape, diskOnly = true, cacheDecoded = false)
-            } ?: urls.firstNotNullOfOrNull { url -> load(url, size, landscape, cacheDecoded = false) }
+            val epoch = logoEpoch.get()
+            var raw: ByteArray? = null
+            val capture: ((ByteArray) -> Unit)? = if (owner != null && image.size == TmdbImageSize.Logo)
+                { data -> raw = data } else null
+            val bitmap = load(image.directUrl, size, landscape, diskOnly = true, cacheDecoded = false, capture = capture)
+                ?: load(image.directUrl, size, landscape, cacheDecoded = false, capture = capture)
             val result = if (image.size == TmdbImageSize.Logo && bitmap != null) {
                 withContext(Dispatchers.Default) { trimLogoPadding(bitmap) }
             } else bitmap
-            result?.also { bitmaps.put(key, it) }
+            if (result != null && owner != null && raw != null) withContext(Dispatchers.IO) {
+                if (epoch == logoEpoch.get()) {
+                    logoDisk?.put(owner, image.path, checkNotNull(raw))
+                    logoPaths.put(owner, image.path)
+                }
+            }
+            result?.also { if (epoch == logoEpoch.get()) bitmaps.put(key, it) }
         }
     }
 
     suspend fun prefetchPoster(film: Film, size: Int, preferred: TmdbImage?) {
+        if (lowMemoryDevice) return
         prefetchSlot.withPermit {
             if (slots.availablePermits < 2) return@withPermit
-            if (preferred == null || loadTmdb(preferred, size, home = true) == null) {
+            if (preferred == null || loadTmdb(preferred, size) == null) {
                 load(film.poster, size)
             }
         }
     }
 
     suspend fun load(url: String, size: Int, landscape: Boolean = false,
-        diskOnly: Boolean = false, cacheDecoded: Boolean = true): Bitmap? {
+        diskOnly: Boolean = false, cacheDecoded: Boolean = true, capture: ((ByteArray) -> Unit)? = null): Bitmap? {
+        if (url.startsWith("catalog-art:")) {
+            val address = cachedAddress(url.substringAfter(':')) ?: return null
+            return load(address, size, landscape, diskOnly = true, cacheDecoded = cacheDecoded)
+        }
+        val key = "$size:$landscape:$url"
+        bitmaps.get(key)?.let { return it }
+        if (url.isBlank() || !diskOnly && (failures.get(key) ?: 0L) > SystemClock.elapsedRealtime()) return null
         val tags = headerTag.findAll(url).toList()
         val rawAddress = url.substring(0, tags.firstOrNull()?.range?.first ?: url.length)
         val address = HttpUrl.parse(if (rawAddress.startsWith("//")) "https:$rawAddress" else rawAddress)
             ?: return null
-        val key = "$size:$landscape:$url"
-        bitmaps.get(key)?.let { return it }
-        if (!diskOnly && (failures.get(key) ?: 0L) > SystemClock.elapsedRealtime()) return null
         return sourceLocks[(url.hashCode() and Int.MAX_VALUE) % sourceLocks.size].withLock requestLock@{
             bitmaps.get(key)?.let { return@requestLock it }
             if (!diskOnly && (failures.get(key) ?: 0L) > SystemClock.elapsedRealtime()) return@requestLock null
@@ -173,23 +249,24 @@ internal object ArtworkCache {
                         runCatching { request.header(name, value) }
                     }
                 }
-                if (address.host() == TMDB_IMAGE_PROXY_HOST && address.encodedPath() == "/_vercel/image") {
-                    request.header("Accept", "image/webp")
-                }
                 if (diskOnly) request.cacheControl(okhttp3.CacheControl.FORCE_CACHE)
                 val transport = if (tags.isEmpty() && address.username().isEmpty() && address.password().isEmpty()) diskClient ?: client else client
                 if (diskOnly && transport.cache() == null) return@withPermit null
                 val call = transport.newCall(request.build())
-                if (address.host() == TMDB_IMAGE_PROXY_HOST) {
-                    call.timeout().timeout(15, TimeUnit.SECONDS)
-                }
                 val bytes = call.readOrNull { response ->
                     if (response.cacheResponse() != null && response.networkResponse() == null && BuildConfig.DEBUG) {
                         Log.d("PrologueHomeCache", "disk ${address.host()}${address.encodedPath()}")
                     }
                     val body = response.body() ?: return@readOrNull null
                     val source = body.source()
-                    if (body.contentLength() > limit || source.request(limit + 1)) null else source.readByteArray()
+                    if (body.contentLength() > limit || source.request(limit + 1)) null else source.readByteArray().also { data ->
+                        if (capture != null && !response.cacheControl().noStore() && !response.cacheControl().isPrivate() &&
+                            response.header("Set-Cookie") == null) {
+                            capture(data)
+                            if (BuildConfig.DEBUG) Log.d("PrologueLogo", if (response.networkResponse() == null)
+                                "shared disk + decode" else "network + decode")
+                        }
+                    }
                 }
                 val bitmap = bytes?.let { withContext(Dispatchers.IO) {
                     android.os.Trace.beginSection("PROLOGUE artwork decode")
@@ -198,7 +275,6 @@ internal object ArtworkCache {
                 if (BuildConfig.DEBUG && bitmap != null) {
                     Log.d("PrologueArtwork", "host=${address.host()} target=$size decoded=${bitmap.width}x${bitmap.height} bytes=${bitmap.allocationByteCount}")
                 }
-                // TMDB fallback URLs share a canonical entry owned by loadTmdb.
                 // Direct poster requests still need a decoded entry, even on TMDB hosts.
                 if (bitmap != null && cacheDecoded) bitmaps.put(key, bitmap)
                 if (bitmap == null && !diskOnly) failures.put(key, SystemClock.elapsedRealtime() + 30_000)
@@ -213,16 +289,21 @@ internal object ArtworkCache {
         if (options.outWidth <= 0 || options.outHeight <= 0) return null
         if (landscape && options.outWidth.toLong() * 3 < options.outHeight.toLong() * 4) return null
         val longest = maxOf(options.outWidth, options.outHeight)
+        val target = if (lowMemoryDevice) size.coerceAtMost(960) else size
         var sample = 1
-        while (longest / (sample * 2) >= size) sample *= 2
+        while (longest / (sample * 2) >= target) sample *= 2
+        // Limit temporary full-size pixels before the final scale.
+        if (lowMemoryDevice) {
+            while (longest / sample > target * 3 / 2) sample *= 2
+        }
         options.inJustDecodeBounds = false
         options.inSampleSize = sample
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
         val actual = maxOf(decoded.width, decoded.height)
-        if (actual <= size) return decoded
+        if (actual <= target) return decoded
         val scaled = Bitmap.createScaledBitmap(decoded,
-            (decoded.width.toLong() * size / actual).toInt().coerceAtLeast(1),
-            (decoded.height.toLong() * size / actual).toInt().coerceAtLeast(1), true)
+            (decoded.width.toLong() * target / actual).toInt().coerceAtLeast(1),
+            (decoded.height.toLong() * target / actual).toInt().coerceAtLeast(1), true)
         if (scaled !== decoded) decoded.recycle()
         return scaled
     }
@@ -258,9 +339,10 @@ internal fun PrefetchGridPosters(grid: LazyGridState, width: Dp, count: Int, col
     val size = decodeSize ?: posterDecodeSize(width)
     LaunchedEffect(grid, size, columns, count) {
         snapshotFlow {
-            grid.layoutInfo.visibleItemsInfo.map { it.index }.filter { it < count }.let { visible ->
-                if (grid.isScrollInProgress || visible.isEmpty()) null else visible.first()..visible.last()
-            }
+            if (grid.isScrollInProgress) return@snapshotFlow null
+            val visible = grid.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull { it.index < count } ?: return@snapshotFlow null
+            first.index..visible.last { it.index < count }.index
         }.collectLatest { visible ->
             if (visible != null) {
                 delay(160)
@@ -306,14 +388,14 @@ private fun ArtworkImage(
     val tmdb = if (preferred == null) null else key(preferred, preferredSize) {
         val cached = remember(allowLoad) { ArtworkCache.memory(preferred, preferredSize) }
         if (!allowLoad || cached != null) cached else produceState<Bitmap?>(null, home) {
-            if (navigation.value) delay(140)
-            value = ArtworkCache.loadTmdb(preferred, preferredSize, home = home)
+            if (navigation.value) snapshotFlow { navigation.value }.first { !it }
+            value = ArtworkCache.loadTmdb(preferred, preferredSize)
         }.value
     }
     val source = if (tmdb != null || url.isBlank()) null else key(url, size) {
         val cached = remember(allowLoad) { ArtworkCache.memory(url, size) }
         if (!allowLoad || cached != null) cached else produceState<Bitmap?>(null, preferred) {
-            if (navigation.value) delay(140) else if (preferred != null) delay(100)
+            if (navigation.value) snapshotFlow { navigation.value }.first { !it } else if (preferred != null) delay(100)
             if (preferred == null || ArtworkCache.memory(preferred, preferredSize) == null) {
                 value = ArtworkCache.load(url, size)
             }
@@ -332,7 +414,7 @@ internal fun ClearLogo(
     val logo = readyLogo ?: key(image) {
         val cached = image?.let { ArtworkCache.memory(it, 500) }
         produceState(cached, image) {
-            if (cached == null) value = image?.let { ArtworkCache.loadTmdb(it, 500, home = true) }
+            if (cached == null) value = image?.let { ArtworkCache.loadTmdb(it, 500) }
         }.value
     }
     if (logo == null) fallback()

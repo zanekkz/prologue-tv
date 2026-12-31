@@ -1,8 +1,11 @@
 package dev.prologue.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,9 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -56,8 +59,8 @@ private enum class TrackSection(val title: String, val type: Int) {
     Audio("音轨", C.TRACK_TYPE_AUDIO),
 }
 
-internal val PlayerSettingsWidth = 320.dp
-internal val PlayerChoicesWidth = 264.dp
+internal val PlayerSettingsWidth = 350.dp
+internal val PlayerChoicesWidth = 300.dp
 
 private data class PlayerTrack(
     val key: String,
@@ -77,11 +80,9 @@ internal fun PlayerDrawer(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
-        modifier.width(width).fillMaxHeight().contentArrival(title, horizontal = 10.dp, vertical = 0.dp)
-            .background(Brush.horizontalGradient(listOf(
-                PrologueTokens.Surface.copy(alpha = .96f), PrologueTokens.BackgroundDeep.copy(alpha = .98f),
-            )))
-            .padding(horizontal = PrologueTokens.Space24).padding(top = PrologueTokens.Space32, bottom = PrologueTokens.Space16)
+        modifier.width(tvRow(width)).fillMaxHeight().contentArrival(title, horizontal = 10.dp, vertical = 0.dp)
+            .panelSurface(drawer = true)
+            .padding(horizontal = tvGap(PrologueTokens.Panels.DrawerInset)).padding(top = PrologueTokens.Space32, bottom = PrologueTokens.Space16)
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(PrologueTokens.Space16),
     ) {
@@ -94,9 +95,8 @@ internal fun PlayerDrawer(
 internal val LocalPlayerSettingsInteractive = staticCompositionLocalOf { true }
 
 private object PanelStyle {
-    val Background = Color(0xFF15171B)
-    val Focus = Color(0xFF353941)
-    val FocusEdge = Color(0xFFB9BCC6)
+    val Focus = PrologueTokens.Settings.FocusFill
+    val FocusEdge = Color.White.copy(alpha = .19f)
     val RowShape = RoundedCornerShape(6.dp)
     val RowHeight = 42.dp
     val TrackHeight = 50.dp
@@ -107,7 +107,7 @@ internal enum class PlayerSetting(val title: String, val optionLabels: List<Stri
     Size("字幕字号", listOf("小", "标准", "大")),
     Color("字幕颜色", listOf("白", "柔黄", "浅蓝")),
     Background("字幕背景", listOf("关闭", "开启")),
-    Position("字幕位置", listOf("底部", "稍高", "较高", "跟随片源")),
+    Position("字幕位置", listOf("底部", "稍高", "较高", "保留字幕原位置")),
     Offset("字幕延迟");
 
     fun index(style: SubtitleStyle): Int = when (this) {
@@ -164,7 +164,8 @@ internal fun PlayerTrackSettings(
                     val label = format.label?.trim()?.takeIf { it.any(Char::isLetterOrDigit) }
                         ?: language ?: "轨道 ${size + 1}"
                     val detail = listOfNotNull(
-                        language?.takeUnless { subtitles || it.equals(label, ignoreCase = true) },
+                        language?.takeUnless { it.equals(label, ignoreCase = true) },
+                        if (subtitles && dev.prologue.playback.bilingualLabel(label)) "双语" else null,
                         format.channelCount.takeIf { !subtitles && it > 0 }?.let { "${it} 声道" },
                     ).joinToString(" · ").ifEmpty { null }
                     add(PlayerTrack("$groupIndex:${group.mediaTrackGroup.id}:$index", group, index, label, detail))
@@ -190,9 +191,9 @@ internal fun PlayerTrackSettings(
     }
 
     Column(
-        modifier.width(PlayerSettingsWidth).fillMaxHeight()
-            .background(PanelStyle.Background)
-            .padding(horizontal = PrologueTokens.Space24)
+        modifier.width(tvRow(PlayerSettingsWidth)).fillMaxHeight()
+            .panelSurface(drawer = true)
+            .padding(horizontal = tvGap(PrologueTokens.Panels.DrawerInset))
             .padding(top = PrologueTokens.Space24, bottom = PrologueTokens.Space16)
             .focusGroup(),
     ) {
@@ -231,7 +232,7 @@ internal fun PlayerTrackSettings(
                     item("tracks-heading") { PanelHeading(if (subtitles) "字幕轨道" else "可用音轨") }
                     if (subtitles) {
                         item("off") {
-                            PanelRow("关闭字幕", current = selected == -1, enabled = player != null,
+                            PanelRow("关闭字幕", groupShape = groupRowShape(true, options.isEmpty()), current = selected == -1, enabled = player != null,
                                 modifier = Modifier.focusProperties { up = sectionTab }) { choose(null) }
                         }
                     }
@@ -243,7 +244,7 @@ internal fun PlayerTrackSettings(
                         }
                     }
                     itemsIndexed(options, key = { _, option -> option.key }) { index, option ->
-                        PanelRow(option.label, current = index == selected, detail = option.detail,
+                        PanelRow(option.label, groupShape = groupRowShape(!subtitles && index == 0, index == options.lastIndex), current = index == selected, detail = option.detail,
                             enabled = player != null,
                             modifier = if (!subtitles && index == 0) Modifier.focusProperties { up = sectionTab }
                                 else Modifier) { choose(option) }
@@ -253,11 +254,14 @@ internal fun PlayerTrackSettings(
                             Spacer(Modifier.height(PrologueTokens.Space12))
                             PanelDivider()
                             Spacer(Modifier.height(PrologueTokens.Space12))
+                            Text("中英同轨时，可尝试其他中文轨。关闭字幕后仍显示的文字可能已嵌入画面。",
+                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                fontSize = tvCaptionText(PrologueTokens.Caption), color = PrologueTokens.TextSecondary)
                             PanelHeading("字幕样式")
                         }
                         PlayerSetting.entries.forEach { item ->
                             item(item.name) {
-                                PanelRow(item.title, value = item.value(preferences.style),
+                                PanelRow(item.title, groupShape = groupRowShape(item.ordinal, PlayerSetting.entries.size), value = item.value(preferences.style),
                                     modifier = Modifier.pageFocus(returnTo == item) { returnTo = null }) {
                                     returnTo = item
                                     selectSetting(item)
@@ -279,7 +283,7 @@ private fun PanelDivider() {
 @Composable
 private fun PanelHeading(label: String) {
     Text(label, Modifier.fillMaxWidth().padding(horizontal = PrologueTokens.Space12, vertical = PrologueTokens.Space4)
-        .semantics { heading() }, color = PrologueTokens.TextSecondary, fontSize = PrologueTokens.Caption,
+        .semantics { heading() }, color = PrologueTokens.TextSecondary, fontSize = tvCaptionText(PrologueTokens.Caption),
         lineHeight = 17.sp, fontWeight = FontWeight.Medium)
 }
 
@@ -287,23 +291,23 @@ private fun PanelHeading(label: String) {
 @Composable
 private fun PanelSurface(
     modifier: Modifier, height: Dp, enabled: Boolean = true, current: Boolean? = null,
-    onClick: () -> Unit, content: @Composable BoxScope.() -> Unit,
+    groupShape: Shape? = null, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit,
 ) {
     val interactive = LocalPlayerSettingsInteractive.current
     Surface(
         onClick = onClick, enabled = enabled && interactive,
         modifier = Modifier.focusProperties { if (!interactive) canFocus = false }.then(modifier)
-            .height(height).then(if (current == null) Modifier else Modifier.semantics { selected = current }),
-        shape = ClickableSurfaceDefaults.shape(PanelStyle.RowShape),
+            .height(tvRow(height)).then(if (current == null) Modifier else Modifier.semantics { selected = current }),
+        shape = ClickableSurfaceDefaults.shape(groupShape ?: PanelStyle.RowShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent, focusedContainerColor = PanelStyle.Focus,
-            pressedContainerColor = PanelStyle.FocusEdge.copy(alpha = .36f),
+            pressedContainerColor = PrologueTokens.Settings.PressedFill,
             contentColor = PrologueTokens.TextPrimary, focusedContentColor = PrologueTokens.TextPrimary,
             disabledContainerColor = Color.Transparent, disabledContentColor = PrologueTokens.TextMuted,
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(1.dp, PanelStyle.FocusEdge), shape = PanelStyle.RowShape),
+            focusedBorder = if (groupShape != null) Border.None else Border(BorderStroke(1.dp, PanelStyle.FocusEdge), shape = PanelStyle.RowShape),
         ),
     ) {
         Box(Modifier.fillMaxSize(), content = content)
@@ -314,7 +318,7 @@ private fun PanelSurface(
 private fun PanelTab(label: String, current: Boolean, modifier: Modifier, onClick: () -> Unit) {
     PanelSurface(modifier, 40.dp, current = current, onClick = onClick) {
         Text(label, Modifier.align(Alignment.Center), color = if (current) PrologueTokens.TextPrimary else PrologueTokens.TextSecondary,
-            fontSize = PrologueTokens.ButtonText, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium)
+            fontSize = tvControlText(PrologueTokens.ButtonText), fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium)
         if (current) Box(Modifier.align(Alignment.BottomCenter).width(28.dp).height(2.dp)
             .background(PrologueTokens.Accent))
     }
@@ -323,19 +327,19 @@ private fun PanelTab(label: String, current: Boolean, modifier: Modifier, onClic
 @Composable
 private fun PanelRow(
     label: String, modifier: Modifier = Modifier, current: Boolean? = null, detail: String? = null,
-    value: String? = null, enabled: Boolean = true, onClick: () -> Unit,
+    value: String? = null, enabled: Boolean = true, groupShape: Shape, onClick: () -> Unit,
 ) {
     PanelSurface(modifier.fillMaxWidth(), if (detail == null) PanelStyle.RowHeight else PanelStyle.TrackHeight,
-        enabled, current, onClick) {
+        enabled, current, groupShape, onClick) {
         Row(Modifier.fillMaxSize().padding(horizontal = PrologueTokens.Space12),
             horizontalArrangement = Arrangement.spacedBy(PrologueTokens.Space12),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                Text(label, fontSize = PrologueTokens.ButtonText, lineHeight = 19.sp,
+                Text(label, fontSize = tvControlText(PrologueTokens.ButtonText), lineHeight = 19.sp,
                     fontWeight = if (current == true) FontWeight.Medium else FontWeight.Normal,
                     maxLines = if (detail == null && current != null) 2 else 1, overflow = TextOverflow.Ellipsis)
                 if (detail != null) Text(detail, color = PrologueTokens.TextSecondary,
-                    fontSize = PrologueTokens.Caption, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontSize = tvCaptionText(PrologueTokens.Caption), lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             when {
                 value != null -> {
@@ -371,7 +375,7 @@ private fun SubtitleValuePicker(
             listOf("提前 0.25 秒" to style.offsetMs - 250, "延后 0.25 秒" to style.offsetMs + 250, "重置" to 0)
                 .forEachIndexed { index, (label, value) ->
                     PanelRow(label, Modifier.pageFocus(index == 0)
-                        .focusProperties { if (index == 0) up = FocusRequester.Cancel }) {
+                        .focusProperties { if (index == 0) up = FocusRequester.Cancel }, groupShape = groupRowShape(index, 3)) {
                         val offset = value.coerceIn(-10_000, 10_000)
                         if (offset != style.offsetMs) {
                             preferences.updateStyle(style.copy(offsetMs = offset))
@@ -382,7 +386,7 @@ private fun SubtitleValuePicker(
         } else {
             val selected = setting.index(style)
             setting.optionLabels.forEachIndexed { index, label ->
-                PanelRow(label, Modifier.pageFocus(index == selected), current = index == selected) {
+                PanelRow(label, Modifier.pageFocus(index == selected), groupShape = groupRowShape(index, setting.optionLabels.size), current = index == selected) {
                     apply(setting.update(style, index))
                 }
             }
@@ -390,6 +394,7 @@ private fun SubtitleValuePicker(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PlayerOptionRow(
     label: String,
@@ -398,22 +403,26 @@ internal fun PlayerOptionRow(
     detail: String? = null,
     value: String? = null,
     enabled: Boolean = true,
+    groupShape: Shape? = null,
     onClick: () -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
     MistButton(
         onClick,
-        modifier.fillMaxWidth().then(if (current == null) Modifier else Modifier.semantics { selected = current }),
+        modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.then(if (current == null) Modifier else Modifier.semantics { selected = current }),
         enabled = enabled,
-        shape = PrologueTokens.ControlShape,
+        shape = groupShape ?: PrologueTokens.ControlShape,
+        softFocus = groupShape != null,
         padding = PaddingValues(horizontal = 12.dp),
         height = if (detail != null) 52.dp else 42.dp,
         containerColor = if (current == true) PrologueTokens.Accent.copy(alpha = .13f) else Color.Transparent,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-            Text(label, fontSize = PrologueTokens.ButtonText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, modifier = if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 600) else Modifier,
+                fontSize = tvControlText(PrologueTokens.ButtonText), maxLines = 1, softWrap = false, overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis)
             if (detail != null) {
                 val ink = LocalContentColor.current
-                Text(detail, color = ink.copy(alpha = .78f), fontSize = PrologueTokens.Caption,
+                Text(detail, color = ink.copy(alpha = .78f), fontSize = tvCaptionText(PrologueTokens.Caption),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

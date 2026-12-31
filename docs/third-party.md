@@ -21,3 +21,7 @@ See the [resolved runtime coordinates](../LICENSES/release-runtime-dependencies.
 - The README image is an existing emulator capture of the About screen. It contains application branding and TMDB attribution, with no film stills or posters. The brand artwork and icon are part of the app resources. Third-party marks retain their respective rights.
 
 Java Spider JARs are loaded from configured sources at runtime. This distribution does not bundle those JARs or a catalog of third-party playback services. Review rights and terms independently before distributing a source list, plugin or media file.
+
+## Third-party account login
+
+QR codes and authorization pages for third-party cloud accounts are provided by the configured third-party source or account service, not by PROLOGUE. PROLOGUE cannot guarantee their safety or availability. Check the provider's official login page and authorization scope before scanning or granting access. The app displays this notice in its scan-to-login dialog.

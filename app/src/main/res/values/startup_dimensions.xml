@@ -1,0 +1,4 @@
+<resources>
+    <dimen name="prologue_startup_wordmark_width">323dp</dimen>
+    <dimen name="prologue_startup_wordmark_height">68.5dp</dimen>
+</resources>

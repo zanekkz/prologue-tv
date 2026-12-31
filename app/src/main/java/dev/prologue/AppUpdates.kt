@@ -41,6 +41,41 @@ internal class AppUpdates(private val context: Context) {
         private var automaticChecked = false
     }
 
+    // The TV may reclaim our process while system settings are in front.
+    private val authorizationMarker get() = File(directory, "awaiting-permission")
+
+    fun awaitingAuthorization(waiting: Boolean) {
+        runCatching {
+            if (waiting) authorizationMarker.writeText(System.currentTimeMillis().toString())
+            else authorizationMarker.delete()
+        }
+    }
+
+    private fun recoverAuthorizedDownload(target: UpdateRelease?): File? {
+        if (initialized || !authorizationMarker.exists()) return null
+        val file = File(directory, "update.apk")
+        return runCatching {
+            val requested = authorizationMarker.readText().toLong()
+            check(System.currentTimeMillis() - requested in 0L..900_000L)
+            check(Build.VERSION.SDK_INT >= 26 && context.packageManager.canRequestPackageInstalls())
+            check(target != null && target.code > installed.versionNumber() && file.length() == target.size)
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            check(digest.digest().joinToString("") { "%02x".format(it) } == target.sha)
+            verifyPackage(file, target)
+            check(authorizationMarker.delete())
+            initialized = true
+            file
+        }.getOrNull()
+    }
+
     private fun cleanPreviousDownload() {
         if (!initialized) {
             directory.listFiles()?.forEach(File::delete)
@@ -57,6 +92,10 @@ internal class AppUpdates(private val context: Context) {
         private set
     var ready by mutableStateOf<File?>(null)
         private set
+    var installPromptPending by mutableStateOf(false)
+        private set
+
+    fun consumeInstallPrompt() { installPromptPending = false }
 
     suspend fun checkForUpdate(manual: Boolean): UpdateRelease? {
         if (context.packageName == "dev.prologue.test") {
@@ -70,9 +109,15 @@ internal class AppUpdates(private val context: Context) {
         if (manifests.isNotEmpty()) telemetry.action(UsageAction.UpdateCheck)
         if (manual) status = ""
         try {
-            val found = withContext(Dispatchers.IO) {
-                cleanPreviousDownload()
-                resolveUpdate(manifests, installed.versionNumber(), ::readManifest)
+            val (found, recovered) = withContext(Dispatchers.IO) {
+                val latest = resolveUpdate(manifests, installed.versionNumber(), ::readManifest)
+                val cached = recoverAuthorizedDownload(latest)
+                if (cached == null) cleanPreviousDownload()
+                latest to cached
+            }
+            if (recovered != null) {
+                ready = recovered
+                installPromptPending = true
             }
             release = found?.takeIf { it.code > installed.versionNumber() }
             if (manifests.isNotEmpty()) UsageAnalytics.get(context).action(when {
@@ -80,11 +125,12 @@ internal class AppUpdates(private val context: Context) {
                 release == null -> UsageAction.UpdateCurrent
                 else -> UsageAction.UpdateAvailable
             })
-            if (manual) status = when {
+            status = when {
                 manifests.isEmpty() -> "更新地址尚未配置"
                 found == null -> "暂时无法获取版本信息，请检查网络后重试"
+                recovered != null -> "校验通过，可以安装"
                 release == null -> "已是最新版本"
-                else -> ""
+                else -> "发现新版本 v${release?.version.orEmpty()}"
             }
             return release
         } finally {
@@ -134,6 +180,7 @@ internal class AppUpdates(private val context: Context) {
                     try {
                         val pending = target.urls.toMutableList()
                         var retry = false
+                        var slowFallback: String? = null
                         var checkMirror = pending.size == 1 && manifests.size > 1
                         while (pending.isNotEmpty()) {
                             val url = pending.removeAt(0)
@@ -147,7 +194,7 @@ internal class AppUpdates(private val context: Context) {
                                 if (retry) withContext(Dispatchers.Main) {
                                     status = "已切换下载地址，重新下载中"
                                 }
-                                fetch(url, target, partial) { value ->
+                                fetch(url, target, partial, pending.isNotEmpty() && slowFallback == null) { value ->
                                     withContext(Dispatchers.Main) { progress = value }
                                 }
                                 withContext(Dispatchers.Main) { progress = 0; status = "正在校验安装包…" }
@@ -157,7 +204,13 @@ internal class AppUpdates(private val context: Context) {
                                 return@withContext verified
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
+                            } catch (error: Exception) {
+                                ensureActive()
+                                // If the mirror fails too, give the slow but working URL one last try.
+                                if (error is SlowTransfer && slowFallback == null) {
+                                    slowFallback = url
+                                    pending.add(url)
+                                }
                                 retry = true
                                 withContext(Dispatchers.Main) { progress = 0; status = "正在尝试备用下载地址…" }
                                 failure = "下载中断或安装包校验未通过，请重新下载"
@@ -169,7 +222,7 @@ internal class AppUpdates(private val context: Context) {
                                     } catch (cancel: CancellationException) {
                                         throw cancel
                                     } catch (_: Exception) { null }
-                                    if (alternate != null && alternate.code == target.code &&
+                                    if (alternate != null && alternate.code == target.code && alternate.name == target.name &&
                                         alternate.sha == target.sha && alternate.size == target.size) {
                                         pending.addAll(alternate.urls.filterNot { it in target.urls })
                                     }
@@ -182,6 +235,7 @@ internal class AppUpdates(private val context: Context) {
                     }
                 }
                 ready = file
+                installPromptPending = file != null
                 telemetry.action(if (file == null) UsageAction.UpdateDownloadFailed else UsageAction.UpdateDownloadOk)
                 status = if (file == null) failure else "校验通过，可以安装"
             } catch (e: CancellationException) {
@@ -208,12 +262,17 @@ internal class AppUpdates(private val context: Context) {
         if (!retain) {
             ready?.delete()
             ready = null
+            installPromptPending = false
         }
     }
 
-    private suspend fun fetch(url: String, target: UpdateRelease, file: File, report: suspend (Int) -> Unit) {
+    private class SlowTransfer : IOException()
+
+    private suspend fun fetch(url: String, target: UpdateRelease, file: File, canSwitch: Boolean, report: suspend (Int) -> Unit) {
         val digest = MessageDigest.getInstance("SHA-256")
         val call = client.newCall(request(url))
+        // A read timeout alone never trips when a CDN trickles a few bytes at a time.
+        call.timeout().timeout(180, TimeUnit.SECONDS)
         // Cancellation also closes a blocked socket, including stalled response headers.
         coroutineScope {
             val cancelSocket = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
@@ -228,12 +287,24 @@ internal class AppUpdates(private val context: Context) {
                     val buffer = ByteArray(64 * 1024)
                     var total = 0L
                     var last = 0
+                    var windowStart = android.os.SystemClock.elapsedRealtime()
+                    var windowBytes = 0L
                     file.outputStream().use { output ->
                         while (true) {
                             val read = runInterruptible { input.read(buffer) }
                             if (read < 0) break
                             total += read
                             check(total <= target.size)
+                            if (canSwitch) {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                val elapsed = now - windowStart
+                                if (elapsed >= 8_000L) {
+                                    if (target.size - total > 512 * 1024 &&
+                                        (total - windowBytes) * 1000 < 64 * 1024 * elapsed) throw SlowTransfer()
+                                    windowStart = now
+                                    windowBytes = total
+                                }
+                            }
                             output.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
                             val percent = (total * 100 / target.size).toInt().coerceAtMost(99)
@@ -284,28 +355,20 @@ private fun android.content.pm.PackageInfo.versionNumber() =
 
 class UpdateFileProvider : androidx.core.content.FileProvider()
 
-// Give GitHub a head start. A stale mirror must not hide a newer primary release.
+// Read both bounded manifests: a reachable but stale mirror must never win.
 internal suspend fun resolveUpdate(
     urls: List<String>, installed: Long, read: suspend (String) -> UpdateRelease?,
 ): UpdateRelease? = coroutineScope {
     suspend fun attempt(url: String) = try { read(url) }
         catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
-    val primary = async { attempt(urls.firstOrNull() ?: return@async null) }
-    val fallback = urls.getOrNull(1) ?: return@coroutineScope primary.await()
-    val early = withTimeoutOrNull(1200) { primary.await() }
-    if (early != null) return@coroutineScope early
-    val mirror = async { attempt(fallback) }
-    kotlinx.coroutines.selects.select {
-        primary.onAwait { result ->
-            if (result != null) mirror.cancel()
-            result ?: mirror.await()
-        }
-        mirror.onAwait { result ->
-            if (result != null && result.code > installed) {
-                primary.cancel()
-                result
-            } else primary.await() ?: result
-        }
-    }
+    val releases = urls.distinct().take(2).map { url -> async { attempt(url) } }
+        .awaitAll().filterNotNull().filter { it.code >= installed }
+    val latest = releases.maxByOrNull { it.code } ?: return@coroutineScope null
+    // Only combine mirrors that describe the exact same APK.
+    val matching = releases.filter { it.code == latest.code && it.name == latest.name &&
+        it.size == latest.size && it.sha == latest.sha }
+    latest.copy(urls = matching.flatMap { it.urls }.distinct().sortedByDescending {
+        okhttp3.HttpUrl.parse(it)?.host() == "gitee.com"
+    })
 }

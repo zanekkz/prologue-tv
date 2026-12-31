@@ -49,3 +49,42 @@ internal suspend fun <T> runSourceRequest(block: () -> T): T = coroutineScope {
         }
     }
 }
+
+/**
+ * Search/detail probes own their adapter and never access the playback adapter.
+ * A plugin can ignore cancellation; keep that worker quarantined while allowing
+ * the caller's deadline to release the search slot. Bound the physical workers
+ * and queue so a misbehaving provider cannot create unbounded background work.
+ */
+private val probeExecutor = java.util.concurrent.ThreadPoolExecutor(
+    6, 6, 30L, java.util.concurrent.TimeUnit.SECONDS,
+    java.util.concurrent.ArrayBlockingQueue<Runnable>(24),
+    java.util.concurrent.ThreadFactory { job -> Thread(job, "PrologueStationProbe").apply { isDaemon = true } },
+).apply { allowCoreThreadTimeOut(true) }
+private val runningProbeSites = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+internal suspend fun <T> runIsolatedSourceProbe(site: String, block: () -> T): T =
+    suspendCancellableCoroutine { continuation ->
+        val request = SourceRequest()
+        val task = java.util.concurrent.FutureTask<Unit> {
+            if (!runningProbeSites.add(site)) {
+                continuation.resumeWith(Result.failure(IllegalStateException("Station probe is still running")))
+                return@FutureTask
+            }
+            val result = try { Result.success(request.run { block() }) }
+            catch (error: Exception) { Result.failure(error) }
+            catch (error: LinkageError) { Result.failure(IllegalStateException("影视源组件不兼容", error)) }
+            finally { runningProbeSites.remove(site) }
+            if (continuation.isActive) continuation.resumeWith(result)
+        }
+        continuation.invokeOnCancellation {
+            request.cancel()
+            task.cancel(true)
+            probeExecutor.remove(task)
+        }
+        try {
+            if (continuation.isActive) probeExecutor.execute(task)
+        } catch (error: java.util.concurrent.RejectedExecutionException) {
+            if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+        }
+    }

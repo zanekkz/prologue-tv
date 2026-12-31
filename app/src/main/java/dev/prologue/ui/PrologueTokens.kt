@@ -1,6 +1,7 @@
 package dev.prologue.ui
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -13,9 +14,22 @@ internal object PrologueTokens {
     val ButtonIcon = 13.dp
     val AuxiliaryIcon = 14.dp
     val ButtonText = 15.sp
-    val PanelShape = RoundedCornerShape(16.dp)
+    val PanelShape = RoundedCornerShape(Panels.Corner)
     val PanelScrim = Color(0x99000000)
-    const val NavigationFocusAlpha = .17f
+    object Panels {
+        val Corner = 16.dp
+        const val PlaybackDim = .28f
+        val CompactWidth = 460.dp
+        val SelectionWidth = 520.dp
+        val WideWidth = 620.dp
+        val PreviewWidth = 680.dp
+        val MaxWidth = 800.dp
+        val MaxHeight = 456.dp
+        val Inset = 24.dp
+        val SectionGap = 14.dp
+        val DrawerInset = 28.dp
+    }
+
     val CardProgressHeight = 3.dp
     val Background = Color(0xFF101217)
     val BackgroundDeep = Color(0xFF080A0E)
@@ -47,6 +61,8 @@ internal object PrologueTokens {
     val PageTitle = 24.sp
     val SectionTitle = 18.sp
     val Body = 14.sp
+    val FilmTitle = 16.sp
+    val FilmTitleLine = 22.sp
     val Control = 16.sp
     val Metadata = 13.sp
     val Caption = 12.sp
@@ -84,17 +100,19 @@ internal object PrologueTokens {
     }
 
     object Settings {
-        val CategoryWidth = 186.dp
+        val CategoryWidth = 201.dp
         val CategoryIcon = 18.dp
-        val ColumnGap = 36.dp
+        val ColumnGap = 28.dp
         val SelectionWidth = 2.dp
         val ValueMaxWidth = 210.dp
         val TitleLineHeight = 30.sp
         val NoteLineHeight = 19.sp
         val FocusStroke = 1.dp
         val FocusEdge = Accent.copy(alpha = .70f)
-        val FocusFill = SurfaceElevated
-        val PressedFill = Color(0xFF364052)
+        val GroupShape = RoundedCornerShape(12.dp)
+        val GroupFill = Brush.linearGradient(listOf(Color(0x09FFFFFF), Color(0x05FFFFFF)))
+        val FocusFill = Color(0xFF424448)
+        val PressedFill = Color(0xFF505256)
     }
 
     object NavigationIcons {
@@ -121,14 +139,14 @@ internal object PrologueTokens {
 
     object DetailControl {
         val Shape = RoundedCornerShape(9.dp)
-        val PrimaryShape = RoundedCornerShape(16.dp)
-        val Height = 38.dp
+        val PrimaryShape = RoundedCornerShape(11.5.dp)
+        val Height = 42.dp
         val PlayIconSize = 14.dp
         const val FocusScale = 1.02f
     }
 
     object SearchKey {
-        val Height = 34.dp
+        val Height = 44.dp
     }
 
     object ArchiveBack {
@@ -137,22 +155,21 @@ internal object PrologueTokens {
 
     object PlayerControls {
         val PrimarySize = 52.dp
-        val ActionSize = 48.dp
+        val ActionSize = 52.dp
         val SecondaryFocusSize = 40.dp
-        val LabelMinWidth = 58.dp
-        val SettingsSlot = 114.dp
-        val GroupGap = Space4
+        val LabelMinWidth = 64.dp
+        val GroupGap = 10.dp
         val TimelineGap = Space12
-        val TimelineHeight = 16.dp
+        val TimelineHeight = 20.dp
         val TimelineInset = Space4
-        val OverlayInset = 26.dp
-        val ShadeHeight = 264.dp
-        val TitleSize = 24.sp
+        val OverlayInset = 27.dp
+        val ShadeHeight = 277.5.dp
+        val TitleSize = 24.5.sp
         val TitleLineHeight = 29.sp
-        val SubtitleClearance = 184.dp
+        val SubtitleClearance = 260.dp
         val TransportIcon = 24.dp
         val SkipIcon = 26.dp
-        val SettingsIcon = 23.dp
+        val SettingsIcon = 28.dp
         val PrimaryFill = Color(0xFF33363A).copy(alpha = .92f)
         val PrimaryEdge = Color.White.copy(alpha = .22f)
         val FocusInk = Color(0xFF171819)

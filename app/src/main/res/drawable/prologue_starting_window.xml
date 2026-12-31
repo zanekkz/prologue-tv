@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@android:color/black"/>
+    <item android:drawable="@drawable/prologue_wordmark_light" android:gravity="center"
+        android:width="@dimen/prologue_startup_wordmark_width" android:height="@dimen/prologue_startup_wordmark_height"/>
+</layer-list>

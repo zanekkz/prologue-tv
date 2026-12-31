@@ -86,11 +86,14 @@ private class CaptionOutput : Player.Listener {
     var view: SubtitleView? = null
     private var bound: Player? = null
     private var position = -1
+    private val reported = mutableSetOf<String>()
+    private val latinWords = Regex("[A-Za-z]{2,}")
 
     fun bind(player: Player?, mode: Int) {
         if (player === bound && position == mode) return
         if (player !== bound) {
             bound?.removeListener(this)
+            reported.clear()
             bound = player
             player?.addListener(this)
         }
@@ -101,6 +104,22 @@ private class CaptionOutput : Player.Listener {
     override fun onCues(cueGroup: CueGroup) = render(cueGroup.cues)
 
     private fun render(cues: List<Cue>) {
+        // Diagnose mixed subtitles without persisting dialogue or modifying the author's text.
+        if (dev.prologue.BuildConfig.DEBUG && cues.any { it.text != null }) {
+            val chinese = cues.any { cue -> cue.text?.any { it in '一'..'龥' } == true }
+            val english = cues.any { cue -> cue.text?.let { latinWords.findAll(it).take(4).count() >= 4 } == true }
+            if (english) {
+                val selected = bound?.currentTracks?.groups.orEmpty().filter {
+                    it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
+                }
+                val zh = selected.any { group -> (0 until group.length).any { index ->
+                    val f = group.getTrackFormat(index)
+                    group.isTrackSelected(index) && dev.prologue.playback.chineseTrack(f.language, f.label)
+                } }
+                val diagnostic = "selectedGroups=${selected.size} chineseTrack=$zh chineseInCue=$chinese latinWords=true"
+                if (reported.add(diagnostic)) android.util.Log.d("PrologueCaptions", diagnostic)
+            }
+        }
         // Preserve authored layouts for simultaneous lines, signs, vertical text
         // and bitmap tracks. Only normalize a single horizontal dialogue cue.
         val cue = cues.singleOrNull()

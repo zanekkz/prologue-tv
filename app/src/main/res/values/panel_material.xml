@@ -1,0 +1,7 @@
+<resources>
+    <color name="panel_light">#232324</color>
+    <color name="panel_mid">#171718</color>
+    <color name="panel_base">#101011</color>
+    <color name="panel_control_highlight">#33FFFFFF</color>
+    <item name="panel_dim_amount" type="dimen" format="float">0.44</item>
+</resources>

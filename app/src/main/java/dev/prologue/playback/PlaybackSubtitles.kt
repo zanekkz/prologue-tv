@@ -128,6 +128,11 @@ internal class PlaybackPreferences(context: Context) {
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class SubtitleRenderers(context: Context, private val preferences: PlaybackPreferences) :
     DefaultRenderersFactory(context) {
+    init {
+        setEnableDecoderFallback(true)
+        // Append the audio extension after platform renderers to preserve native playback.
+        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+    }
     override fun buildTextRenderers(
         context: Context, output: TextOutput, looper: Looper, extensionRendererMode: Int,
         out: ArrayList<Renderer>,

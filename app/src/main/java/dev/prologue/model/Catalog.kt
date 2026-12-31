@@ -18,6 +18,7 @@ data class Film(
     val playable: Boolean = false,
     private val storedSearchNames: List<String>? = null,
     val premiere: String? = null,
+    val remarks: String? = null,
 ) {
     // Older Gson snapshots predate aliases and leave the stored field null.
     internal val searchNames: List<String> get() = storedSearchNames.orEmpty()
@@ -34,6 +35,7 @@ data class Film(
             genre = json.field("vod_class"),
             category = json.field("type_name"),
             rating = json.field("vod_score"),
+            remarks = json.field("vod_remarks").ifBlank { null },
             updated = json.field("vod_time").ifBlank { json.field("vod_time_add") },
             playable = json.field("vod_play_url").contains('$'),
             storedSearchNames = buildList {

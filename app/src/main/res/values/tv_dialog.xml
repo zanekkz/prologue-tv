@@ -8,7 +8,10 @@
         <item name="android:colorControlNormal">#B9BCC6</item>
         <item name="android:textColorPrimary">#F1F0EC</item>
         <item name="android:textColorSecondary">#B9BCC6</item>
-        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:backgroundDimAmount">@dimen/panel_dim_amount</item>
+        <item name="android:colorControlHighlight">@color/panel_control_highlight</item>
+        <item name="android:windowMinWidthMajor">54%</item>
+        <item name="android:windowMinWidthMinor">82%</item>
         <item name="android:windowBackground">@drawable/prologue_dialog_surface</item>
     </style>
 </resources>

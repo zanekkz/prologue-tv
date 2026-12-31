@@ -15,6 +15,7 @@ import java.io.File
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
+internal class SourceLoginRequired(val account: CloudAccount?) : IllegalStateException("需要登录网盘")
 internal class SourceProtocolFailure(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 internal class SourceCompatibilityFailure(cause: LinkageError) : IllegalStateException("Spider 搜索 ABI 不兼容", cause)
 internal class SourceImportFailure(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
@@ -29,8 +30,11 @@ class SourceAdapter(context: Context) {
         val transport = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS).build()
         val jars = LruCache<Pair<String, String>, CachedJar>(8)
+        // Stations in the same subscription often share one plugin file. Avoid parallel downloads.
+        val jarLocks = List(32) { Any() }
         // A JAR owns process-wide native libraries, login state and activity listeners.
-        val loaders = mutableMapOf<String, DexClassLoader>()
+        val loaders = java.util.concurrent.ConcurrentHashMap<String, DexClassLoader>()
+        val loaderLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         val bridges = mutableMapOf<DexClassLoader, SpiderProxy>()
     }
 
@@ -50,7 +54,10 @@ class SourceAdapter(context: Context) {
     private var spider: Spider? = null
     private var sourceLoader: DexClassLoader? = null
     private var site = JSONObject()
+    internal fun officialSourceRevoked() = OfficialSourceLease.revoked(subscriptionUrl, base, managedIdentity)
+    internal fun requireOfficialLease() = OfficialSourceLease.requireAllowed(subscriptionUrl, base, managedIdentity)
     fun <T> timed(name: String, block: () -> T): T {
+        if (name != "config_parse" && name != "config_load") requireOfficialLease()
         SourceRequest.checkActive()
         val start = SystemClock.elapsedRealtime()
         try {
@@ -61,9 +68,13 @@ class SourceAdapter(context: Context) {
             Log.i("PrologueTiming", "$name=${elapsed}ms")
         }
     }
-    private fun fetch(url: String, timeoutSeconds: Long): ByteArray {
-        val client = if (managedIdentity?.startsWith(ManagedSources.PREFIX) == true) managedHttp else http
-        val call = client.newCall(Request.Builder().url(url).build())
+    private fun fetch(url: String, timeoutSeconds: Long, plugin: Boolean = false): ByteArray {
+        requireOfficialLease()
+        val client = if (OfficialSourceLease.isOfficial(subscriptionUrl, managedIdentity)) managedHttp else http
+        // Some plugin CDNs repeatedly reset HTTP/2 streams on older TVs.
+        val transportClient = if (plugin) client.newBuilder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build() else client
+        val call = transportClient.newCall(Request.Builder().url(url).build())
         call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
         return SourceRequest.execute(call) {
             call.execute().use { response ->
@@ -88,6 +99,7 @@ class SourceAdapter(context: Context) {
     }
     internal fun load(snapshot: dev.prologue.playback.SourceSnapshot, identity: String? =
         snapshot.id.takeIf { it.startsWith(ManagedSources.PREFIX) }) {
+        OfficialSourceLease.requireAllowed(snapshot.subscription, snapshot.origin, snapshot.id)
         load(snapshot.config, snapshot.origin, identity)
         subscriptionUrl = snapshot.subscription
         stableSiteIds = snapshot.stableSiteIds
@@ -149,6 +161,7 @@ class SourceAdapter(context: Context) {
     }
 
     internal fun importBody(body: String, origin: String, subscription: String): ImportSummary {
+        OfficialSourceLease.requireAllowed(subscription, origin)
         val parsed = try {
             JSONObject(body.trim().removePrefix("\uFEFF"))
         } catch (error: org.json.JSONException) {
@@ -261,39 +274,127 @@ class SourceAdapter(context: Context) {
         val response = readConfigUrl(url, timeoutSeconds = 20)
         load(checkNotNull(response.text), response.origin)
     }
+    // Fetch only the shared artifact. Loading classes and initializing stations stays on demand.
+    internal fun prepareStationPlugin(index: Int) {
+        requireOfficialLease()
+        val entry = sites[index]
+        if (entry.optInt("type") != 3) return
+        val jar = entry.optString("jar").ifBlank { config.optString("spider") }.split(";md5;")
+        val checksum = jar.getOrNull(1)?.trim().orEmpty()
+        if (!checksum.matches(Regex("[0-9a-fA-F]{32}"))) throw SourceIntegrityFailure()
+        checkNotNull(spiderJar(resolve(jar.first()), checksum))
+    }
+
+    internal fun prepareSharedPlugin() {
+        requireOfficialLease()
+        val jar = config.optString("spider").split(";md5;")
+        if (jar.first().isBlank() || sites.none { it.optInt("type") == 3 && it.optString("jar").isBlank() }) return
+        spiderJar(resolve(jar.first()), jar.getOrNull(1)?.trim().orEmpty())
+    }
+
+    // The plugin Init callback may block on the network. Only serialize callers for
+    // this artifact; other subscriptions must not wait on a process-wide monitor.
+    private fun loaderFor(file: File): DexClassLoader {
+        // Running a plugin's Init can display a system toast. Gate outside the
+        // artifact lock so cancelled startup work cannot block other callers.
+        OpeningPresentationGate.awaitPlugin { SourceRequest.checkActive() }
+        loaders[file.path]?.let { return it }
+        val lock = loaderLocks.getOrPut(file.path) { Any() }
+        return synchronized(lock) {
+            loaders[file.path]?.let { return@synchronized it }
+            SourceRequest.checkActive()
+            val loader = timed("plugin_dex") {
+                DexClassLoader(file.path, context.codeCacheDir.path, null, context.classLoader)
+            }
+            timed("plugin_init") {
+                val init = try { loader.loadClass("com.github.catvod.spider.Init") }
+                    catch (_: ClassNotFoundException) { null }
+                init?.getMethod("init", Context::class.java)?.invoke(null, context)
+            }
+            loaders[file.path] = loader
+            loader
+        }
+    }
+
+    // Only warm a previously played built-in artifact already verified on disk.
+    // A cache miss, unpinned plugin or different configuration waits for an explicit open.
+    internal fun warmResumePlugin(snapshot: dev.prologue.playback.SourceSnapshot) {
+        if (presetOf(snapshot.subscription) == null) return
+        load(snapshot)
+        val entry = sites.getOrNull(snapshot.index) ?: return
+        if (entry.optInt("type") != 3 || !entry.optString("api").startsWith("csp_")) return
+        val jar = entry.optString("jar").ifBlank { config.optString("spider") }.split(";md5;")
+        val checksum = jar.getOrNull(1)?.trim() ?: return
+        if (!checksum.matches(Regex("[0-9a-fA-F]{32}"))) return
+        val file = spiderJar(resolve(jar.first()), checksum, cacheOnly = true) ?: return
+        loaderFor(file)
+    }
+
     fun select(index: Int) = timed("spider_init") {
         releaseSpider(); metrics.keys.retainAll(setOf("config_parse", "config_load")); site = sites[index]
         if (site.optInt("type") == 3) {
             val api = site.getString("api")
             require(api.startsWith("csp_")) { "本轮仅支持 Java Spider，尚未移植 JS/Python" }
             val jar = site.optString("jar").ifBlank { config.optString("spider") }.split(";md5;")
-            val file = spiderJar(resolve(jar[0]), jar.getOrNull(1)?.trim().orEmpty())
-            val loader = synchronized(loaders) {
-                loaders.getOrPut(file.path) {
-                    DexClassLoader(file.path, context.codeCacheDir.path, null, context.classLoader).also { jarLoader ->
-                        val init = try { jarLoader.loadClass("com.github.catvod.spider.Init") }
-                            catch (_: ClassNotFoundException) { null }
-                        init?.getMethod("init", Context::class.java)?.invoke(null, context)
-                    }
-                }
+            val file = timed("plugin_file") { checkNotNull(spiderJar(resolve(jar[0]), jar.getOrNull(1)?.trim().orEmpty())) }
+            val loader = timed("plugin_load") { loaderFor(file) }
+            SourceRequest.checkActive()
+            // A plugin without a Proxy implementation may still provide direct media.
+            try {
+                synchronized(bridges) { bridges.getOrPut(loader) { SpiderProxy.open(loader) } }
+            } catch (_: ReflectiveOperationException) {
+            } catch (_: java.io.IOException) {
+                Log.w("PrologueBridge", "Local proxy unavailable")
             }
             val candidate = (loader.loadClass("com.github.catvod.spider.${api.removePrefix("csp_")}").getDeclaredConstructor().newInstance() as Spider)
             spider = candidate
             sourceLoader = loader
-            try { candidate.also { it.siteKey = site.getString("key"); it.net = com.github.catvod.net.Net(); it.init(context, site.optString("ext").let { ext -> if (ext.startsWith("./") || ext.startsWith("../")) resolve(ext) else ext }) } } catch (error: Throwable) {
+            try { timed("plugin_station") { candidate.also { it.siteKey = site.getString("key"); it.net = com.github.catvod.net.Net(); it.init(context, site.optString("ext").let { ext -> if (ext.startsWith("./") || ext.startsWith("../")) resolve(ext) else ext }) } } } catch (error: Throwable) {
                 try { releaseSpider() } catch (cleanup: Throwable) { error.addSuppressed(cleanup) }
                 throw error
             }
         } else require(site.optInt("type") == 1) { "本轮支持 type 1 JSON / type 3 Java Spider" }
     }
-    private fun spiderJar(url: String, checksum: String): File {
+    private fun spiderJar(url: String, checksum: String, cacheOnly: Boolean = false): File? {
+        if (url.startsWith("http://oss4liview.moji.com/") && checksum.isNotEmpty()) {
+            return spiderJar("https" + url.drop(4), checksum, cacheOnly)
+        }
         val key = url to checksum.lowercase(java.util.Locale.ROOT)
+        return synchronized(jarLocks[(key.hashCode() and Int.MAX_VALUE) % jarLocks.size]) {
+            SourceRequest.checkActive()
+            spiderJarLocked(url, checksum, key, cacheOnly)
+        }
+    }
+
+    private fun spiderJarLocked(url: String, checksum: String, key: Pair<String, String>, cacheOnly: Boolean): File? {
         jars.get(key)?.takeIf { cached ->
             cached.file.isFile &&
                 (checksum.isNotEmpty() || SystemClock.elapsedRealtime() - cached.fetchedAt < UNPINNED_JAR_TTL_MS)
         }?.let { return it.file }
 
-        val bytes = fetch(url, timeoutSeconds = 30)
+        val index = context.getSharedPreferences("plugin_cache", Context.MODE_PRIVATE)
+        val pinned = checksum.matches(Regex("[0-9a-fA-F]{32}"))
+        val cacheKey = if (pinned) java.security.MessageDigest.getInstance("SHA-256")
+            .digest((url + ";" + key.second).toByteArray()).joinToString("") { "%02x".format(it) } else null
+        // Android clears codeCacheDir on package upgrades. Keep verified downloads
+        // in private, evictable cache and leave optimized dex output in codeCacheDir.
+        val directory = if (pinned) File(context.cacheDir, "source-plugins").apply {
+            check(isDirectory || mkdirs() || isDirectory)
+        } else context.codeCacheDir
+        val stored = cacheKey?.let { index.getString(it, null) }
+        if (stored != null && stored.matches(Regex("[0-9a-f]{64}"))) {
+            val cached = File(directory, "source-$stored.jar")
+            val digest = if (cached.isFile) try {
+                java.security.MessageDigest.getInstance("SHA-256").digest(cached.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+            } catch (_: java.io.IOException) { null } else null
+            if (digest == stored) {
+                jars.put(key, CachedJar(cached, SystemClock.elapsedRealtime()))
+                return cached
+            }
+        }
+        if (cacheOnly) return null
+        val bytes = fetch(url, timeoutSeconds = 20, plugin = true)
         if (checksum.isNotEmpty()) {
             val actual = java.security.MessageDigest.getInstance("MD5").digest(bytes)
                 .joinToString("") { "%02x".format(it) }
@@ -301,12 +402,18 @@ class SourceAdapter(context: Context) {
         }
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-        val file = File(context.codeCacheDir, "source-$digest.jar")
+        val file = File(directory, "source-$digest.jar")
         synchronized(loaders) {
-            if (!file.exists()) {
-                file.writeBytes(bytes)
-                file.setReadOnly()
+            if (!loaders.containsKey(file.path)) {
+                val pending = File.createTempFile("source-", ".tmp", directory)
+                try {
+                    pending.writeBytes(bytes)
+                    check(pending.setReadOnly() && pending.renameTo(file))
+                } finally {
+                    pending.delete()
+                }
             }
+            if (cacheKey != null) index.edit().putString(cacheKey, digest).apply()
             jars.put(key, CachedJar(file, SystemClock.elapsedRealtime()))
         }
         return file
@@ -348,20 +455,7 @@ class SourceAdapter(context: Context) {
         }
         objects(result)
     }
-    internal fun search(title: String): List<dev.prologue.model.Film> = timed("source_search") {
-        val result = try {
-            spider?.let {
-                val body = it.searchContent(title, false).ifBlank { it.searchContent(title, false, "1") }
-                if (body.isBlank()) throw SourceProtocolFailure("Spider 搜索未返回结果协议")
-                JSONObject(body)
-            } ?: api("ac=detail&wd=" + java.net.URLEncoder.encode(title, "UTF-8"))
-        } catch (error: org.json.JSONException) {
-            throw SourceProtocolFailure("影视源搜索响应不是有效 JSON 对象", error)
-        } catch (error: com.google.gson.JsonParseException) {
-            throw SourceProtocolFailure("Spider 无法解析上游搜索响应", error)
-        } catch (error: LinkageError) {
-            throw SourceCompatibilityFailure(error)
-        }
+    private fun decodeSearch(result: JSONObject): List<dev.prologue.model.Film> {
         val code = result.optInt("code", 0)
         if (!result.optBoolean("success", true) || code !in 0..399) {
             throw SourceProtocolFailure("影视源搜索返回错误状态")
@@ -370,10 +464,44 @@ class SourceAdapter(context: Context) {
             ?: throw SourceProtocolFailure("影视源搜索响应缺少影片列表")
         val films = (0 until list.length()).mapNotNull { index ->
             val entry = list.optJSONObject(index) ?: return@mapNotNull null
-            dev.prologue.model.Film.fromJson(entry).takeIf { it.id.isNotBlank() && it.title.isNotBlank() }
+            if (entry.isNull("vod_id") || entry.optString("vod_id").isBlank() ||
+                entry.isNull("vod_name") || entry.optString("vod_name").isBlank()) return@mapNotNull null
+            // Reject an invalid row, not the valid results from this station.
+            try { dev.prologue.model.Film.fromJson(entry) }
+            catch (_: org.json.JSONException) { null }
         }
         if (films.isEmpty() && list.length() > 0) throw SourceProtocolFailure("影视源搜索列表没有有效影片")
-        films.distinctBy { it.id }
+        return films.distinctBy { it.id }
+    }
+
+    private fun decodeSpiderSearch(body: String): List<dev.prologue.model.Film> {
+        if (body.isBlank()) throw SourceProtocolFailure("Spider 搜索未返回结果协议")
+        return try { decodeSearch(JSONObject(body)) }
+        catch (error: org.json.JSONException) {
+            throw SourceProtocolFailure("影视源搜索响应不是有效 JSON 对象", error)
+        }
+    }
+
+    internal fun search(title: String): List<dev.prologue.model.Film> = timed("source_search") {
+        try {
+            spider?.let { plugin ->
+                try {
+                    decodeSpiderSearch(plugin.searchContent(title, false))
+                } catch (first: SourceProtocolFailure) {
+                    // Some plugins only implement the paged overload. A malformed legacy response
+                    // should not prevent trying the supported first-page entry point.
+                    SourceRequest.checkActive()
+                    try { decodeSpiderSearch(plugin.searchContent(title, false, "1")) }
+                    catch (second: SourceProtocolFailure) { second.addSuppressed(first); throw second }
+                }
+            } ?: decodeSearch(api("ac=detail&wd=" + java.net.URLEncoder.encode(title, "UTF-8")))
+        } catch (error: org.json.JSONException) {
+            throw SourceProtocolFailure("影视源搜索响应不是有效 JSON 对象", error)
+        } catch (error: com.google.gson.JsonParseException) {
+            throw SourceProtocolFailure("Spider 无法解析上游搜索响应", error)
+        } catch (error: LinkageError) {
+            throw SourceCompatibilityFailure(error)
+        }
     }
 
     fun isConfigurationSite(index: Int): Boolean =
@@ -387,16 +515,18 @@ class SourceAdapter(context: Context) {
         val entry = sites[option.index]
         val enabled = entry.optString("searchable", "1") !in setOf("0", "2", "false")
         enabled && !isConfigurationSite(option.index) &&
+            entry.optString("api") !in setOf("csp_MyDriveGuard", "csp_MyPanGuard", "csp_MyPan", "csp_LocalFile") &&
             (entry.optInt("type") == 1 || entry.optInt("type") == 3 && entry.optString("api").startsWith("csp_"))
-    }.sortedBy { if (sites[it.index].optString("api").startsWith("asset:")) 0 else 1 }
+    }
 
     internal fun snapshot(index: Int): dev.prologue.playback.SourceSnapshot {
         val selected = sites[index]
         val key = listOf(base, selected.optString("key"), selected.optString("api"),
             selected.optString("ext"), selected.optString("jar").ifBlank { config.optString("spider") })
+        val identity = if (OfficialSourceLease.isOfficial(subscriptionUrl)) listOf(subscriptionUrl) + key else key
         return dev.prologue.playback.SourceSnapshot(
             managedIdentity ?: stableSiteIds[selected.optString("key")]
-                ?: dev.prologue.playback.digest(JSONArray(key).toString()),
+                ?: dev.prologue.playback.digest(JSONArray(identity).toString()),
             configText, base, index, subscriptionUrl, stableSiteIds,
         )
     }
@@ -405,10 +535,13 @@ class SourceAdapter(context: Context) {
 
     fun filmDetail(id: String) = dev.prologue.model.FilmDetail.fromJson(detail(id))
 
-    private fun detailData(id: String): JSONObject = objects(
+    private fun detailData(id: String): JSONObject {
+        requireOfficialLease()
+        return objects(
         spider?.let { JSONObject(it.detailContent(listOf(id))) }
             ?: api("ac=detail&ids=" + java.net.URLEncoder.encode(id, "UTF-8")),
     ).first()
+    }
 
     fun detail(id: String): JSONObject = timed("detail") { detailData(id) }
 
@@ -416,14 +549,24 @@ class SourceAdapter(context: Context) {
         dev.prologue.model.FilmDetail.fromJson(detailData(id)).lines.any { it.episodes.isNotEmpty() }
     fun play(flag: String, id: String): JSONObject = timed("spider_player") {
         val flags = config.optJSONArray("flags")
-        spider?.let { JSONObject(it.playerContent(flag, id, (0 until (flags?.length() ?: 0)).map { flags!!.getString(it) })) } ?: JSONObject().put("url",id).put("parse",0)
+        val plugin = spider ?: return@timed JSONObject().put("url", id).put("parse", 0)
+        val raw = plugin.playerContent(flag, id, (0 until (flags?.length() ?: 0)).map { flags!!.getString(it) }).orEmpty()
+        val parsed = runCatching { JSONObject(raw) }.getOrNull()
+        if (BuildConfig.DEBUG) Log.i("PrologueBridge", "response bytes=${raw.length} parse=${parsed?.optInt("parse")} jx=${parsed?.optInt("jx")} url=${!parsed?.optString("url").isNullOrBlank()}")
+        val message = if (parsed == null) raw.take(256) else
+            listOf("msg", "message", "error", "toast").joinToString(" ") { parsed.optString(it).take(160) }
+        playbackLoginAccount(flag, message, !parsed?.optString("url").isNullOrBlank())?.let {
+            throw SourceLoginRequired(it)
+        }
+        parsed ?: throw SourceProtocolFailure("线路未返回有效播放信息")
     }
     private fun localProxy(): SpiderProxy {
         val loader = checkNotNull(sourceLoader) { "影视源代理尚未初始化" }
-        return synchronized(bridges) { bridges.getOrPut(loader) { SpiderProxy(loader) } }
+        return synchronized(bridges) { bridges.getOrPut(loader) { SpiderProxy.open(loader) } }
     }
 
     fun configurationUrl(): String {
+        requireOfficialLease()
         val proxy = localProxy()
         return "http://127.0.0.1:${proxy.listeningPort}/proxy?do=pan&action=config#quark"
     }

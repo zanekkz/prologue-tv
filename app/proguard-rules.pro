@@ -14,3 +14,6 @@
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -keep class com.google.gson.** { *; }
+
+# Media3 discovers the FFmpeg renderer by name. JNI also resolves decoder classes.
+-keep class androidx.media3.decoder.ffmpeg.** { *; }

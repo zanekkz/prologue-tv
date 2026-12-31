@@ -9,10 +9,11 @@ import androidx.compose.ui.focus.onFocusChanged
 
 /** Each destination owns its list and its return focus target. */
 enum class Page(val label: String) {
-    Home("首页"), Catalog("影视"), Search("搜索"), Settings("设置"), Detail("详情"), Player("播放");
+    Home("精选"), Catalog("片库"), Search("搜索"), Settings("设置"), Detail("详情"), Player("播放");
 
     companion object {
-        val tabs = listOf(Home, Catalog, Search, Settings)
+        val tabs = listOf(Home, Catalog)
+        val controls = tabs + listOf(Search, Settings)
     }
 }
 
@@ -33,11 +34,49 @@ class TvNavigation {
     val inPlaybackSession: Boolean get() = page == Page.Detail || page == Page.Player
     val selectedTab: Page get() = if (page == Page.Detail) origin else page
 
+    private var previousTab = Page.Home
+    var restoreControl by mutableStateOf<Page?>(null)
+        private set
+
+    private var parentTool: Page? = null
+
+    fun focusNavigation() {
+        if (page in Page.tabs) {
+            // Explicitly moving to the header supersedes pending item focus restoration.
+            returnIndex = null
+            returnKey = null
+            restoreControl = page
+            tabFocusRequested = true
+        }
+    }
+
+    fun closeTool() {
+        if (page != Page.Search && page != Page.Settings) return
+        val tool = page
+        page = parentTool ?: previousTab
+        parentTool = null
+        restoreControl = tool
+        tabFocusRequested = true
+        returnIndex = null
+        returnKey = null
+    }
+
     fun select(tab: Page, focusTab: Boolean = true) {
         if (tab == page || tab == Page.Detail) return
         returnIndex = null
         returnKey = null
-        tabFocusRequested = focusTab
+        restoreControl = null
+        if (tab in Page.tabs) {
+            previousTab = tab
+            parentTool = null
+        } else if (tab == Page.Search || tab == Page.Settings) {
+            when {
+                page in Page.tabs -> { previousTab = page; parentTool = null }
+                page == Page.Search || page == Page.Settings -> parentTool = if (tab == parentTool) null else page
+                origin in Page.tabs -> { previousTab = origin; parentTool = null }
+            }
+        }
+        tabFocusRequested = focusTab && tab in Page.tabs
         page = tab
     }
 
@@ -76,7 +115,7 @@ class TvNavigation {
         page = Page.Home
     }
 
-    fun tabFocusRestored() { tabFocusRequested = false }
+    fun tabFocusRestored() { tabFocusRequested = false; restoreControl = null }
 
     fun focusRestored() {
         returnIndex = null
@@ -110,14 +149,17 @@ fun Modifier.pageFocus(
     onRestored: () -> Unit = {},
 ): Modifier {
     var focused by remember(requester) { mutableStateOf(false) }
-    LaunchedEffect(request, requester) {
-        if (request && !focused) {
-            withFrameNanos { }
-            requester.requestFocus()
+    // Ordinary D-pad moves only update the listener. Observe focus during restoration.
+    if (request) {
+        LaunchedEffect(requester) {
+            if (!focused) {
+                withFrameNanos { }
+                if (!focused) requester.requestFocus()
+            }
         }
-    }
-    LaunchedEffect(request, focused) {
-        if (request && focused) onRestored()
+        LaunchedEffect(focused) {
+            if (focused) onRestored()
+        }
     }
     return focusRequester(requester).onFocusChanged { focused = it.isFocused }
 }

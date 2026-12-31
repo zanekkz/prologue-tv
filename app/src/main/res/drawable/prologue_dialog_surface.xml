@@ -2,7 +2,8 @@
     android:insetLeft="12dp" android:insetRight="12dp"
     android:insetTop="12dp" android:insetBottom="12dp">
     <shape>
-        <solid android:color="#1B1F27" />
+        <gradient android:angle="270" android:startColor="@color/panel_light"
+            android:centerColor="@color/panel_mid" android:endColor="@color/panel_base" />
         <corners android:radius="16dp" />
     </shape>
 </inset>

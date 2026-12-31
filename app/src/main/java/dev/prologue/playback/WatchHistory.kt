@@ -84,7 +84,26 @@ internal class WatchHistory(context: Context) {
                 throw error
             }
         }
-        if (makeCurrent && currentSource != source.id) prefs.edit().putString("current", source.id).apply()
+        if (makeCurrent) {
+            val editor = prefs.edit().putString("current", source.id)
+            val key = runCatching {
+                JSONObject(source.config).getJSONArray("sites").getJSONObject(source.index).getString("key")
+            }.getOrNull()?.takeIf(String::isNotBlank)
+            if (key != null) editor.putString(lastStationPreference(source), key)
+            editor.apply()
+        }
+    }
+
+    private fun lastStationPreference(source: SourceSnapshot) =
+        "last-station:" + customConfigurationId(source)
+
+    /** Remember the site by its stable configuration key, not a mutable list index. */
+    fun lastStationIndex(configuration: SourceSnapshot): Int? {
+        val key = prefs.getString(lastStationPreference(configuration), null) ?: return null
+        return runCatching {
+            val rows = JSONObject(configuration.config).getJSONArray("sites")
+            (0 until rows.length()).singleOrNull { rows.getJSONObject(it).optString("key") == key }
+        }.getOrNull()
     }
 
     fun source(id: String): SourceSnapshot? = synchronized(sourceFileLock) { readSource(id) }

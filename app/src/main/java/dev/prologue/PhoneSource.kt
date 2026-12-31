@@ -28,8 +28,8 @@ internal class PhoneSource(context: Context) {
         server?.let { thread { it.stop() } }
     }
 
-    fun open(image: ImageView, hint: TextView, tmdb: Boolean = false, receive: (String) -> Unit) {
-        val page = page(tmdb)
+    fun open(image: ImageView, hint: TextView, tmdb: Boolean = false, search: Boolean = false, receive: (String) -> Unit) {
+        val page = page(tmdb, search)
         val token = UUID.randomUUID().toString()
         val expires = SystemClock.elapsedRealtime() + 300000
         val used = AtomicBoolean()
@@ -61,16 +61,19 @@ internal class PhoneSource(context: Context) {
                             headers["origin"] != "http://$ip:$listeningPort" || "transfer-encoding" in headers)
                             return reply("请重新扫码")
                         val size = headers["content-length"]?.toIntOrNull() ?: 0
-                        if (size !in 1..4096) return reply("请检查链接长度")
+                        if (size !in 1..4096) return reply(if (search) "请输入片名" else "请检查链接长度")
                         val bytes = ByteArray(size)
                         java.io.DataInputStream(session.inputStream).readFully(bytes)
                         val value = String(bytes, Charsets.UTF_8).trim()
-                        if (tmdb) {
+                        if (search) {
+                            if (value.isBlank() || value.length > 100 || value.any { it.isISOControl() })
+                                return reply("请输入 1 至 100 个字符的片名")
+                        } else if (tmdb) {
                             if (!validTmdbCredential(value)) return reply("请输入 32 位十六进制 API Key 或完整的 Read Access Token")
                         } else if (okhttp3.HttpUrl.parse(value) == null) return reply("请输入完整的 HTTP 或 HTTPS 链接")
                         if (!used.compareAndSet(false, true)) return reply("链接已失效")
                         main.postDelayed({ if (!closed.get()) receive(value) }, 400)
-                        return reply("已发送，请在电视上查看添加结果")
+                        return reply(if (search) "已发送，请在电视上查看搜索结果" else "已发送，请在电视上查看添加结果")
                     }
                 }
                 listener.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true)
@@ -81,7 +84,7 @@ internal class PhoneSource(context: Context) {
                 val bitmap = Bitmap.createBitmap(pixels, 384, 384, Bitmap.Config.ARGB_8888)
                 main.post { if (!closed.get()) {
                     image.setImageBitmap(bitmap)
-                    hint.text = if (tmdb) "手机连接同一局域网，扫码输入凭据\n二维码 5 分钟内有效" else "手机连接同一局域网，扫码粘贴链接\n二维码 5 分钟内有效"
+                    hint.text = if (search) "手机与电视连接同一局域网，扫码输入片名\n二维码 5 分钟内有效，仅可使用一次" else if (tmdb) "手机连接同一局域网，扫码输入凭据\n二维码 5 分钟内有效" else "手机连接同一局域网，扫码粘贴链接\n二维码 5 分钟内有效"
                 } }
             } catch (_: Exception) {
                 main.post { if (!closed.get()) { close(); hint.text = "手机输入暂不可用，请在电视上手动输入" } }
@@ -90,10 +93,12 @@ internal class PhoneSource(context: Context) {
     }
 
     companion object {
-        private fun page(tmdb: Boolean): String {
-            val title = if (tmdb) "配置 TMDB" else "添加影视源"
-            val item = if (tmdb) "凭据" else "链接"
-            val control = if (tmdb)
+        private fun page(tmdb: Boolean, search: Boolean): String {
+            val title = if (search) "手机搜索" else if (tmdb) "配置 TMDB" else "添加影视源"
+            val item = if (search) "片名" else if (tmdb) "凭据" else "链接"
+            val control = if (search)
+                """<input type="search" id="url" maxlength="100" placeholder="输入完整片名" autocomplete="off" enterkeyhint="search">"""
+            else if (tmdb)
                 """<input type="password" id="url" placeholder="粘贴 API Key 或 Read Access Token" autocomplete="off" autocapitalize="none" spellcheck="false">"""
             else """<textarea id="url" rows="4" placeholder="粘贴影视源链接" autocomplete="off" spellcheck="false"></textarea>"""
             return """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -102,14 +107,15 @@ internal class PhoneSource(context: Context) {
 small{letter-spacing:5px}input,textarea,button{display:block;width:100%;box-sizing:border-box;border:0;border-radius:16px;padding:16px;font:inherit;margin:20px 0}input,textarea{background:#242832;color:white}p{color:#bcc1cc;line-height:1.6}</style>
 <small>PROLOGUE</small><h2>$title</h2><p>请保持电视上的扫码窗口打开。${item}通过局域网明文发送，仅在可信网络中使用。</p>
 $control
-<button id="send">发送到电视</button><p id="msg" role="status"></p>
+<button id="send">${if (search) "在电视上搜索" else "发送到电视"}</button><p id="msg" role="status"></p>
 <script>
 const key=location.hash.slice(1),field=document.querySelector('#url'),btn=document.querySelector('#send'),statusLine=document.querySelector('#msg');
-btn.onclick=async()=>{btn.disabled=true;try{
+if(field.type==='search')field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();btn.click()}};
+btn.onclick=async()=>{if(field.type==='search'&&!field.value.trim()){statusLine.textContent='请输入片名';field.focus();return}btn.disabled=true;try{
 const r=await fetch('/',{method:'POST',headers:{'X-Pair':key},body:field.value.trim(),credentials:'omit'});
 const text=await r.text();statusLine.textContent=text;
 if(text.startsWith('已发送'))field.value='';else btn.disabled=false;
-}catch(e){statusLine.textContent='连接失败，请检查电视上的添加结果或重新扫码';btn.disabled=false}};
+}catch(e){statusLine.textContent='连接失败，请检查电视上的结果或重新扫码';btn.disabled=false}};
 </script></html>"""
         }
     }

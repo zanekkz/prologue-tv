@@ -1,0 +1,8 @@
+序幕使用 FFmpeg 8.1.4 音频解码库，版权归 FFmpeg 开发者所有，按 GNU LGPL 2.1 或后续版本授权。完整许可见 ffmpeg-lgpl-2.1.txt。对应源码、构建及替换说明随安装包一同提供。
+FFmpeg 8.1.4 (https://ffmpeg.org/), copyright the FFmpeg developers.
+Unmodified shared libraries under LGPL v2.1 or later. See ffmpeg-license.md.
+The terms for this app permit modification for personal use and reverse
+engineering for debugging such modifications as required by LGPL 2.1 §6.
+AndroidX Media3 decoder_ffmpeg 1.3.1, Copyright The Android Open Source
+Project, Apache License 2.0 (see media3-apache-2.0.txt).
+https://github.com/androidx/media/tree/1.3.1/libraries/decoder_ffmpeg

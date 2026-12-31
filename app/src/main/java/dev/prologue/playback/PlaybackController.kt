@@ -11,6 +11,11 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.C
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import okhttp3.HttpUrl
@@ -30,9 +35,13 @@ class PlaybackController(private val context: Context) {
     var player: ExoPlayer? = null
         private set
 
+    private var currentManifest = java.util.concurrent.atomic.AtomicBoolean()
+    val manifestReceived get() = currentManifest.get()
+
     fun open(
         address: PlaybackAddress,
         position: Long = 0,
+        preferHls: Boolean = false,
         onReady: (Long) -> Unit = {},
         onFirstFrame: (Long) -> Unit = {},
         onError: (PlaybackException) -> Unit = {},
@@ -50,7 +59,53 @@ class PlaybackController(private val context: Context) {
                 mediaOrigin.host() == url.host() && mediaOrigin.port() == url.port()
             url.toString() to ((if (sameOrigin) address.headers else emptyMap()) + subtitle.headers)
         }
-        val dataSource = ResolvingDataSource.Factory(DefaultHttpDataSource.Factory()) { request ->
+        // Spider URLs often omit the extension. Inspect bytes already read by the player.
+        val hls = java.util.concurrent.atomic.AtomicBoolean().also { currentManifest = it }
+        var retried = false
+        val localPlaylist = mediaOrigin?.host() == "127.0.0.1" && mediaOrigin.encodedPath() == "/proxy" &&
+            mediaOrigin.queryParameter("do") != null
+        val firstAsHls = localPlaylist || (preferHls && mediaOrigin != null &&
+            !mediaOrigin.encodedPath().lowercase().endsWith(".mp4") &&
+            androidx.media3.common.util.Util.inferContentType(android.net.Uri.parse(address.url)) == androidx.media3.common.C.CONTENT_TYPE_OTHER)
+        val http = DefaultHttpDataSource.Factory().apply {
+            if (localPlaylist) setReadTimeoutMs(15_000)
+        }
+        val detecting = DataSource.Factory {
+            val upstream = http.createDataSource()
+            object : DataSource by upstream {
+                private val prefix = ByteArray(7)
+                private var count = prefix.size
+                override fun open(dataSpec: DataSpec): Long {
+                    count = if (dataSpec.position == 0L && dataSpec.uri.toString() == address.url) 0 else prefix.size
+                    return try {
+                        upstream.open(dataSpec)
+                    } catch (failure: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                        if (BuildConfig.DEBUG) {
+                            val initial = dataSpec.uri.toString() == address.url
+                            val local = dataSpec.uri.host == "127.0.0.1"
+                            Log.w("PrologueBridge", "http=${failure.responseCode} initial=$initial local=$local manifest=${hls.get()}")
+                        }
+                        throw failure
+                    }
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val n = upstream.read(buffer, offset, length)
+                    if (n > 0 && count < prefix.size) {
+                        val copied = minOf(n, prefix.size - count)
+                        buffer.copyInto(prefix, count, offset, offset + copied)
+                        count += copied
+                        if (count == prefix.size) {
+                            val header = String(prefix, Charsets.US_ASCII)
+                            if (header == "#EXTM3U") hls.set(true)
+                            if (BuildConfig.DEBUG) Log.i("PrologueBridge",
+                                "manifest=${hls.get()} markup=${header.trimStart().startsWith("<")} json=${header.trimStart().startsWith("{")}")
+                        }
+                    }
+                    return n
+                }
+            }
+        }
+        val dataSource = ResolvingDataSource.Factory(detecting) { request ->
             val headers = subtitleRequests[request.uri.toString()] ?: address.headers
             request.withRequestHeaders(headers + request.httpRequestHeaders)
         }
@@ -60,14 +115,26 @@ class PlaybackController(private val context: Context) {
         val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(
             if (constrained) 20_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
             if (constrained) 35_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-            1_200, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            850, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
         )
         // Bound compressed samples on 32-bit TVs without changing decoder or stream quality.
         if (constrained) buffers.setTargetBufferBytes((memory.memoryClass / 4).coerceIn(24, 64) * 1024 * 1024)
-        val next = ExoPlayer.Builder(context, SubtitleRenderers(context, preferences))
+        // A rejected URL will not improve by repeatedly fetching it before the first frame.
+        val startedVideo = java.util.concurrent.atomic.AtomicBoolean()
+        val loadPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val response = info.exception as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                if (skipStartupRetry(startedVideo.get(), response?.responseCode)) {
+                    return androidx.media3.common.C.TIME_UNSET
+                }
+                return super.getRetryDelayMsFor(info)
+            }
+        }
+        val renderers = SubtitleRenderers(context, preferences)
+        val next = ExoPlayer.Builder(context, renderers)
             .setLoadControl(buffers.build())
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource)).build()
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource).setLoadErrorHandlingPolicy(loadPolicy)).build()
         player = next
         next.trackSelectionParameters = next.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, preferences.textDisabled)
@@ -75,6 +142,21 @@ class PlaybackController(private val context: Context) {
             .setPreferredAudioLanguage(preferences.audioLanguage).build()
         if (address.unsupportedSubtitles > 0) onSubtitleNotice("部分外挂字幕格式不支持")
         next.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long,
+            ) {
+                Log.i("PrologueAudio", "decoder=$decoderName initMs=$initializationDurationMs")
+            }
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long,
+            ) {
+                Log.i("PrologueVideoFormat", "decoder=$decoderName initMs=$initializationDurationMs")
+            }
+            override fun onVideoCodecError(eventTime: AnalyticsListener.EventTime, videoCodecError: Exception) {
+                Log.w("PrologueVideoFormat", "codecError=${videoCodecError.javaClass.simpleName}")
+            }
             override fun onVideoInputFormatChanged(
                 eventTime: AnalyticsListener.EventTime,
                 format: Format,
@@ -110,6 +192,32 @@ class PlaybackController(private val context: Context) {
             onQuality(stats.totalPlayTimeMs, stats.totalRebufferTimeMs, stats.totalRebufferCount)
         })
         next.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (player !== next || preferences.textDisabled) return
+                val params = next.trackSelectionParameters
+                if (params.overrides.values.any { it.type == C.TRACK_TYPE_TEXT }) return
+                val language = preferences.textLanguage
+                if (!language.isNullOrBlank() && language != "und" && !chineseTrack(language, null)) return
+                val candidates = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { group ->
+                    (0 until group.length).mapNotNull { i ->
+                        val f = group.getTrackFormat(i)
+                        if (!group.isTrackSupported(i) || f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 ||
+                            !chineseTrack(f.language, f.label) || bilingualLabel(f.label)) null
+                        else group to i
+                    }
+                }
+                val (group, index) = candidates.minByOrNull { (g, i) ->
+                    val f = g.getTrackFormat(i)
+                    when {
+                        !language.isNullOrBlank() && language == f.language -> 0
+                        f.label?.contains("简") == true || f.language == "zh-Hans" -> 1
+                        else -> 2
+                    }
+                } ?: return
+                if (!group.isTrackSelected(index)) next.trackSelectionParameters = params.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+            }
+
             private var ready = false
             private var rendered = false
 
@@ -123,18 +231,32 @@ class PlaybackController(private val context: Context) {
 
             override fun onRenderedFirstFrame() {
                 if (player === next && !rendered) {
+                    startedVideo.set(true)
                     rendered = true
                     onFirstFrame(SystemClock.elapsedRealtime() - started)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (player === next) onError(error)
+                if (player !== next) return
+                val current = next.currentMediaItem
+                // Try the other extractor only when the actual prefix contradicts our initial choice.
+                val retryFormat = if (firstAsHls) !hls.get() && error.errorCode in PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED..PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+                    else hls.get() && error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                if (!rendered && !retried && current != null && retryFormat) {
+                    retried = true
+                    next.setMediaItem(current.buildUpon()
+                        .setMimeType(if (firstAsHls) null else androidx.media3.common.MimeTypes.APPLICATION_M3U8).build(), position)
+                    next.prepare()
+                    return
+                }
+                onError(error)
             }
         })
         try {
             attach(next)
             val item = MediaItem.Builder().setUri(address.url)
+                .apply { if (firstAsHls) setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8) }
                 .setSubtitleConfigurations(address.subtitles.map(ExternalSubtitle::configuration)).build()
             if (position > 0) next.setMediaItem(item, position) else next.setMediaItem(item)
             next.prepare()
